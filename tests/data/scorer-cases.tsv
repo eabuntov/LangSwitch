@@ -1,0 +1,23 @@
+ghbdtn	привет	clear English-layout mistake
+руддщ	hello	clear Russian-layout mistake
+qwerty	-	ambiguous familiar keyboard token
+Smith	-	English name
+Иванов	-	Russian name
+helloмир	-	mixed scripts
+http://example.com	-	URL
+name@example.com	-	email address
+snake_case	-	code-like token
+const	-	code keyword
+functionName	-	camel-case identifier
+test	-	ambiguous short English word
+asdf	-	ambiguous short token
+ghbdtn123	-	mixed alphanumeric token
+привет!	-	punctuation-bearing token
+hello	-	already-correct English
+привет	-	already-correct Russian
+language	-	already-correct English
+русский	-	already-correct Russian
+кот	-	short Russian word
+world	-	already-correct English
+язык	-	short Russian word
+qwerty123	-	code-like token
