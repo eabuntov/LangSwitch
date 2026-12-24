@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -11,6 +12,9 @@ namespace LangSwitch
     {
         public Keys[] Hotkeys = { Keys.Control | Keys.Alt | Keys.Shift | Keys.F9, Keys.Control | Keys.Alt | Keys.C, Keys.Control | Keys.Alt | Keys.Z };
         public string[] ExcludedProcesses = new string[0];
+        // Layout ID of the fallback layout as written in settings.ini, e.g.
+        // "00000409". Empty means the default (the first installed secondary).
+        public string FallbackLayoutId = String.Empty;
 
         public static AppSettings Load()
         {
@@ -29,6 +33,7 @@ namespace LangSwitch
                 if (values.ContainsKey("manual")) settings.Hotkeys[1] = ParseHotkey(values["manual"]);
                 if (values.ContainsKey("undo")) settings.Hotkeys[2] = ParseHotkey(values["undo"]);
                 if (values.ContainsKey("exclude")) settings.ExcludedProcesses = ParseExclusions(values["exclude"]);
+                if (values.ContainsKey("fallback")) settings.FallbackLayoutId = ParseLayoutId(values["fallback"]);
                 ValidateHotkeys(settings.Hotkeys);
             }
             catch { return new AppSettings(); }
@@ -42,7 +47,8 @@ namespace LangSwitch
             string text = "pause=" + FormatHotkey(Hotkeys[0]) + Environment.NewLine
                 + "manual=" + FormatHotkey(Hotkeys[1]) + Environment.NewLine
                 + "undo=" + FormatHotkey(Hotkeys[2]) + Environment.NewLine
-                + "exclude=" + String.Join(";", ExcludedProcesses) + Environment.NewLine;
+                + "exclude=" + String.Join(";", ExcludedProcesses) + Environment.NewLine
+                + "fallback=" + FallbackLayoutId + Environment.NewLine;
             File.WriteAllText(FilePath, text, new UTF8Encoding(false));
         }
 
@@ -83,6 +89,26 @@ namespace LangSwitch
             return (value ?? String.Empty).Split(new char[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(x => Path.GetFileName(x.Trim())).Where(x => x.Length > 0)
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
+        // A missing or invalid value loads as the empty default; a valid one
+        // is normalized to the eight-digit layout identity form. Variant
+        // layouts (KLID 0001xxxx) are stored with their Windows variant tag,
+        // e.g. F0CE040C for French (Standard, AZERTY).
+        public static string ParseLayoutId(string value)
+        {
+            long layoutId;
+            if (!Int64.TryParse((value ?? String.Empty).Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out layoutId)
+                || layoutId <= 0 || layoutId > 0xFFFFFFFFL) return String.Empty;
+            return layoutId.ToString("X8", CultureInfo.InvariantCulture);
+        }
+
+        public static long LayoutIdValue(string value)
+        {
+            long layoutId;
+            if (!Int64.TryParse((value ?? String.Empty).Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out layoutId)
+                || layoutId <= 0 || layoutId > 0xFFFFFFFFL) return 0;
+            return layoutId;
         }
     }
 }

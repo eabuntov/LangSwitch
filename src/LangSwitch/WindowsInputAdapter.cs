@@ -14,9 +14,9 @@ namespace LangSwitch
     {
         private readonly KeyboardHook hook;
 
-        public KeyboardMonitor(OfflineScorer scorer, string[] exclusions, System.Windows.Forms.Keys[] bindings, Action<string> diagnostic)
+        public KeyboardMonitor(OfflineScorer scorer, PairProvider pairs, string[] exclusions, System.Windows.Forms.Keys[] bindings, Action<string> diagnostic)
         {
-            hook = new KeyboardHook(new TokenProcessor(scorer, diagnostic), exclusions, bindings, diagnostic);
+            hook = new KeyboardHook(new TokenProcessor(scorer, pairs, diagnostic), pairs, exclusions, bindings, diagnostic);
         }
 
         public void SetEnabled(bool enabled) { hook.SetEnabled(enabled); }
@@ -59,13 +59,19 @@ namespace LangSwitch
     {
         private const int MaxTokenLength = 64;
         private readonly OfflineScorer scorer;
+        private readonly PairProvider pairs;
         private readonly StringBuilder token = new StringBuilder();
         private TargetIdentity target;
         private bool discardUntilBoundary;
         private UndoRecord undo;
         private readonly Action<string> diagnostic;
 
-        public TokenProcessor(OfflineScorer languageScorer, Action<string> status) { scorer = languageScorer; diagnostic = status; }
+        public TokenProcessor(OfflineScorer languageScorer, PairProvider pairProvider, Action<string> status)
+        {
+            scorer = languageScorer;
+            pairs = pairProvider;
+            diagnostic = status;
+        }
 
         public void Process(HookEvent item)
         {
@@ -146,9 +152,12 @@ namespace LangSwitch
                 return;
             }
             string original = token.ToString();
-            CandidateAssessment assessment = scorer.Assess(original);
+            // The pair follows the layout active in the focused window; an
+            // unsupported active layout leaves the text alone (design D4).
+            KeymapPair pair = pairs.Select(item.Target.Layout);
+            CandidateAssessment assessment = scorer.Assess(original, pair);
             Report("boundary; token length " + original.Length + "; candidate " + assessment.Direction);
-            if (assessment.Direction != CorrectionDirection.None && WindowsTextInjection.ReplaceToken(item.Target, original, assessment.Candidate, false, true))
+            if (assessment.Direction.Length > 0 && WindowsTextInjection.ReplaceToken(item.Target, original, assessment.Candidate, false, true))
             {
                 undo = new UndoRecord { Target = item.Target, Original = original, Replaced = assessment.Candidate, HasSpace = true };
                 Report("replacement sent");
@@ -175,9 +184,16 @@ namespace LangSwitch
                 { Report("manual selection unavailable or outside safe bounds"); return; }
             }
             else original = token.ToString();
-            string converted = IsLatin(original) ? LayoutConverter.EnglishToRussianText(original)
-                : IsCyrillic(original) ? LayoutConverter.RussianToEnglishText(original) : original;
-            if (converted == original) { Report("manual text contains unsupported characters"); return; }
+            // The text is read in the active keymap; when it could not have
+            // been typed in the active keymap, it is read in the paired one
+            // (design D11).
+            KeymapPair pair = pairs.Select(current.Layout);
+            if (pair == null) { Report("manual conversion has no pair for the active layout"); return; }
+            string converted;
+            bool convertedOk = LayoutConverter.TryConvert(original, pair.Active, pair.Paired, out converted);
+            if (!convertedOk && !ProducedBy(original, pair.Active))
+                convertedOk = LayoutConverter.TryConvert(original, pair.Paired, pair.Active, out converted);
+            if (!convertedOk || converted == original) { Report("manual text contains unsupported characters"); return; }
             bool sent = selection
                 ? WindowsTextInjection.ReplaceSelection(current, selectionStart, selectionEnd, converted, Report)
                 : WindowsTextInjection.ReplaceToken(current, original, converted, false, false);
@@ -186,6 +202,13 @@ namespace LangSwitch
             undo = new UndoRecord { Target = current, Original = original, Replaced = converted, HasSpace = false,
                 FromSelection = selection, SelectionStart = selectionStart };
             if (selection) Report("selected text replacement sent");
+        }
+
+        private static bool ProducedBy(string text, Keymap keymap)
+        {
+            for (int i = 0; i < text.Length; i++)
+                if (!keymap.CanProduce(text[i])) return false;
+            return true;
         }
 
         private void Undo(TargetIdentity current)
@@ -206,16 +229,6 @@ namespace LangSwitch
             else Report("undo injection failed");
         }
 
-        private static bool IsLatin(string value)
-        {
-            foreach (char c in value) if (!(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z')) return false;
-            return value.Length > 0;
-        }
-        private static bool IsCyrillic(string value)
-        {
-            foreach (char c in value) if (!(c >= '\u0400' && c <= '\u04FF')) return false;
-            return value.Length > 0;
-        }
         public void Clear()
         {
             token.Clear(); target = null; undo = null; discardUntilBoundary = false;
@@ -237,6 +250,7 @@ namespace LangSwitch
     {
         private const int WhKeyboardLl = 13;
         private const int WhMouseLl = 14;
+        private const uint MapvkVkToVsc = 0;
         private const int WmKeyDown = 0x0100, WmSysKeyDown = 0x0104, WmKeyUp = 0x0101, WmSysKeyUp = 0x0105;
         private const int WmLeftButtonDown = 0x0201, WmRightButtonDown = 0x0204, WmMiddleButtonDown = 0x0207,
             WmXButtonDown = 0x020B;
@@ -244,6 +258,7 @@ namespace LangSwitch
         private const int VkBack = 0x08, VkSpace = 0x20, VkReturn = 0x0D, VkTab = 0x09;
         private readonly BlockingCollection<HookEvent> queue = new BlockingCollection<HookEvent>(new ConcurrentQueue<HookEvent>(), 80);
         private readonly TokenProcessor processor;
+        private readonly PairProvider pairs;
         private readonly LowLevelKeyboardProc callback;
         private readonly LowLevelMouseProc mouseCallback;
         private readonly Action<string> diagnostic;
@@ -265,9 +280,10 @@ namespace LangSwitch
             public HookEventKind Action;
         }
 
-        public KeyboardHook(TokenProcessor tokenProcessor, string[] exclusions, System.Windows.Forms.Keys[] bindings, Action<string> status)
+        public KeyboardHook(TokenProcessor tokenProcessor, PairProvider pairProvider, string[] exclusions, System.Windows.Forms.Keys[] bindings, Action<string> status)
         {
             processor = tokenProcessor;
+            pairs = pairProvider;
             diagnostic = status;
             SetConfiguration(exclusions, bindings);
             callback = HookCallback;
@@ -324,7 +340,21 @@ namespace LangSwitch
         private IntPtr HookCallback(int code, IntPtr wParam, IntPtr lParam)
         {
             if (code < 0 || stopping) return CallNextHookEx(hookHandle, code, wParam, lParam);
-            int message = wParam.ToInt32();
+            try
+            {
+                return HookCallbackInner(code, wParam, lParam);
+            }
+            catch (Exception error)
+            {
+                Report("hook error: " + error.GetType().Name + ": " + error.Message);
+                return CallNextHookEx(hookHandle, code, wParam, lParam);
+            }
+        }
+
+        private IntPtr HookCallbackInner(int code, IntPtr wParam, IntPtr lParam)
+        {
+            {
+                int message = wParam.ToInt32();
             KbdLlHookStruct data = (KbdLlHookStruct)Marshal.PtrToStructure(lParam, typeof(KbdLlHookStruct));
             if (data.ExtraInfo.ToUInt64() == unchecked((ulong)InjectionMarker))
                 return CallNextHookEx(hookHandle, code, wParam, lParam);
@@ -392,7 +422,7 @@ namespace LangSwitch
             else
             {
                 char typed;
-                if (TryTranslate(data.VirtualKey, data.ScanCode, target.Layout, out typed))
+                if (TryTranslate(data.VirtualKey, data.ScanCode, target, out typed))
                 {
                     item.Kind = HookEventKind.Character;
                     item.Character = typed;
@@ -402,6 +432,7 @@ namespace LangSwitch
             if (!queue.TryAdd(item)) Reset();
             else if (item.Kind == HookEventKind.Character) Report("character queued");
             return CallNextHookEx(hookHandle, code, wParam, lParam);
+            }
         }
 
         private IntPtr MouseHookCallback(int code, IntPtr wParam, IntPtr lParam)
@@ -445,28 +476,35 @@ namespace LangSwitch
             processor.Clear();
         }
 
-        private static bool TryTranslate(uint virtualKey, uint scanCode, IntPtr layout, out char character)
+        // Translates a keystroke under the active layout. Acceptance follows
+        // the active pair (designs D7 and D8): the key must be a convertible
+        // key of the pair in its unshifted state; a dead key produces no
+        // character and discards the token. The synthetic 0xE7 packet path
+        // used by the controlled test host accepts any character the two
+        // keymaps of the pair can produce.
+        private bool TryTranslate(uint virtualKey, uint scanCode, TargetIdentity target, out char character)
         {
-            byte[] keyboard = new byte[256];
-            char[] output = new char[8];
             character = '\0';
+            KeymapPair pair = pairs.Select(target.Layout);
+            if (pair == null) { Report("translate: no pair for layout " + target.Layout.ToInt64().ToString("X")); return false; }
             if (virtualKey == 0xE7 && scanCode <= Char.MaxValue)
             {
                 char packet = (char)scanCode;
-                if (packet >= 'A' && packet <= 'Z' || packet >= 'a' && packet <= 'z' || packet >= '\u0400' && packet <= '\u04FF')
-                { character = packet; return true; }
+                if (pair.Active.CanProduce(packet) || pair.Paired.CanProduce(packet)) { character = packet; return true; }
                 return false;
             }
-            if (!GetKeyboardState(keyboard)) return false;
-            int length = ToUnicodeEx(virtualKey, scanCode, keyboard, output, output.Length, 0, layout);
-            if (length != 1) return false;
-            char c = output[0];
-            if (c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '\u0400' && c <= '\u04FF')
-            {
-                character = c;
-                return true;
-            }
-            return false;
+            // Injected virtual-key events can arrive without a scan code;
+            // recover it from the active layout so membership still applies.
+            if (scanCode == 0) scanCode = MapVirtualKeyEx(virtualKey, MapvkVkToVsc, target.Layout);
+            if (scanCode > Keymap.MaxScanCode) { Report("translate: scan out of range " + scanCode); return false; }
+            if (!pair.IsTokenKey((int)scanCode)) { Report("translate: key not a token key; pair " + pair.Active.DisplayName + "/" + pair.Paired.DisplayName + " scan " + scanCode.ToString("X")); return false; }
+            byte[] keyboard = new byte[256];
+            char[] output = new char[8];
+            if (!GetKeyboardState(keyboard)) { Report("translate: keyboard state unavailable"); return false; }
+            int length = ToUnicodeEx(virtualKey, scanCode, keyboard, output, output.Length, 0, target.Layout);
+            if (length != 1) { Report("translate: length " + length + " char " + (output[0] != '\0' ? ((int)output[0]).ToString("X4") : "-")); return false; }
+            character = output[0];
+            return true;
         }
 
         private HotkeyDefinition MatchHotkey(int key, int modifiers)
@@ -524,6 +562,7 @@ namespace LangSwitch
         [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
         [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)] private static extern IntPtr GetModuleHandle(string moduleName);
         [DllImport("user32.dll", SetLastError = true)] private static extern bool GetKeyboardState(byte[] state);
+        [DllImport("user32.dll")] private static extern uint MapVirtualKeyEx(uint virtualKey, uint mappingType, IntPtr layout);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int ToUnicodeEx(uint virtualKey, uint scanCode, byte[] state, [Out] char[] buffer, int bufferSize, uint flags, IntPtr layout);
         [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     }
@@ -609,26 +648,34 @@ namespace LangSwitch
         private const uint InputKeyboard = 1, KeyeventfKeyup = 0x0002, KeyeventfUnicode = 0x0004;
         private const ushort VkBack = 0x08, VkSpace = 0x20;
         private const long InjectionMarker = 0x4C535749544348;
+        // Temporary injection diagnostics for the test host; null in release use.
+        internal static Action<string> Diagnostic;
 
         public static bool ReplaceToken(TargetIdentity target, string oldText, string newText, bool existingSpaceAfter, bool appendSpace)
         {
-            if (!WindowsTargetPolicy.IsSameActiveTarget(target)) return false;
+            if (!WindowsTargetPolicy.IsSameActiveTarget(target)) { Report("inject: target changed"); return false; }
             int selectionStart, selectionEnd;
-            if (!GetSelection(target.Focus, out selectionStart, out selectionEnd) || selectionStart != selectionEnd) return false;
+            if (!GetSelection(target.Focus, out selectionStart, out selectionEnd) || selectionStart != selectionEnd) { Report("inject: selection unavailable"); return false; }
             int caret = selectionEnd;
             if (existingSpaceAfter)
             {
-                if (caret <= oldText.Length) return false;
+                if (caret <= oldText.Length) { Report("inject: caret " + caret + " before token+space"); return false; }
                 selectionStart = caret - oldText.Length - 1;
                 selectionEnd = caret - 1;
             }
             else
             {
-                if (caret < oldText.Length) return false;
+                if (caret < oldText.Length) { Report("inject: caret " + caret + " inside token"); return false; }
                 selectionStart = caret - oldText.Length;
                 selectionEnd = caret;
             }
-            return ReplaceSelection(target, selectionStart, selectionEnd, newText, appendSpace, null);
+            // Unlike a user selection, the token range is derived from the
+            // caret and is not selected yet; select it so the replacement's
+            // unchanged-selection check compares against the intended range.
+            SetSelection(target.Focus, selectionStart, selectionEnd);
+            bool sent = ReplaceSelection(target, selectionStart, selectionEnd, newText, appendSpace, null);
+            if (!sent) Report("inject: replacement input rejected");
+            return sent;
         }
 
         public static bool TryReadSelection(TargetIdentity target, out string selectedText, out int start, out int end)
@@ -678,18 +725,19 @@ namespace LangSwitch
 
         private static bool ReplaceSelection(TargetIdentity target, int start, int end, string newText, bool appendSpace, Action<string> diagnostic)
         {
-            if (!WindowsTargetPolicy.IsSameActiveTarget(target)) { if (diagnostic != null) diagnostic("selection target changed"); return false; }
+            if (!WindowsTargetPolicy.IsSameActiveTarget(target)) { Report("inject: selection target changed"); if (diagnostic != null) diagnostic("selection target changed"); return false; }
             int actualStart, actualEnd;
             if (!GetSelection(target.Focus, out actualStart, out actualEnd)
-                || actualStart != start || actualEnd != end) { if (diagnostic != null) diagnostic("selection range changed"); return false; }
+                || actualStart != start || actualEnd != end) { Report("inject: selection range changed at " + actualStart + "-" + actualEnd + " expected " + start + "-" + end); if (diagnostic != null) diagnostic("selection range changed"); return false; }
             SetSelection(target.Focus, start, end);
             int selectedStart, selectedEnd;
             if (!GetSelection(target.Focus, out selectedStart, out selectedEnd)
-                || selectedStart != start || selectedEnd != end) { if (diagnostic != null) diagnostic("selection range could not be set"); return false; }
+                || selectedStart != start || selectedEnd != end) { Report("inject: selection could not be set, got " + selectedStart + "-" + selectedEnd); if (diagnostic != null) diagnostic("selection range could not be set"); return false; }
             List<Input> inputs = new List<Input>();
             AddUnicode(inputs, newText);
             if (appendSpace) AddKey(inputs, VkSpace);
             uint sent = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf(typeof(Input)));
+            if (sent != inputs.Count) Report("inject: sent " + sent + " of " + inputs.Count);
             if (sent != inputs.Count && diagnostic != null) diagnostic("selected text input injection failed");
             return sent == inputs.Count;
         }
@@ -728,6 +776,9 @@ namespace LangSwitch
         {
             SendMessage(hwnd, 0x00B1, new IntPtr(start), new IntPtr(end));
         }
+
+        private static void Report(string message) { if (Diagnostic != null) Diagnostic(message); }
+
         private static void AddUnicode(List<Input> inputs, string value)
         {
             foreach (char c in value)

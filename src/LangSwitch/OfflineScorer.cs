@@ -2,21 +2,18 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Text;
 
 namespace LangSwitch
 {
-    public enum CorrectionDirection { None, EnglishToRussian, RussianToEnglish }
-
     public sealed class CandidateAssessment
     {
-        public readonly CorrectionDirection Direction;
+        public readonly string Direction;
         public readonly string Candidate;
         public readonly double Margin;
         public readonly double Confidence;
 
-        internal CandidateAssessment(CorrectionDirection direction, string candidate, double margin, double confidence)
+        internal CandidateAssessment(string direction, string candidate, double margin, double confidence)
         {
             Direction = direction;
             Candidate = candidate;
@@ -25,48 +22,90 @@ namespace LangSwitch
         }
     }
 
-    /// <summary>Deterministic word-frequency plus character 2-4-gram language scorer.</summary>
+    /// <summary>
+    /// Deterministic word-frequency plus character 2-4-gram language scorer.
+    /// Assessment compares a token read in the active keymap with its
+    /// conversion into the paired keymap, using exactly the two language
+    /// models of the active pair (design D6).
+    /// </summary>
     public sealed class OfflineScorer
     {
         private const int MinimumLength = 5;
-        private const double MinimumMargin = 0.48;
         // The bundled files are frequency-ranked. Keeping the most common
         // entries bounds the in-memory word and n-gram tables for the tray app.
         private const int MaximumModelWords = 12000;
-        private readonly LanguageModel english;
-        private readonly LanguageModel russian;
 
-        public OfflineScorer(string englishFrequencyPath, string russianFrequencyPath)
+        // Minimum margin per conversion direction, calibrated on the labeled
+        // cases in tests/data. English/Russian keeps the values the two-model
+        // scorer was tuned with; each new direction records its own value here
+        // after its labeled file passes. A direction without an entry fails
+        // closed and never auto-corrects (manual conversion still works).
+        private static readonly Dictionary<string, double> MinimumMargins = new Dictionary<string, double>
         {
-            english = LanguageModel.Load(englishFrequencyPath, Script.Latin);
-            russian = LanguageModel.Load(russianFrequencyPath, Script.Cyrillic);
+            { "en>ru", 0.48 },
+            { "ru>en", 0.48 },
+            // French/Russian: labeled margins land at 4.2-10.4 for corrections
+            // and -3.8..0.9 for abstentions.
+            { "fr>ru", 2.0 },
+            { "ru>fr", 4.0 },
+            // French/English: corrections 1.4-7.1 (quiet is the weakest),
+            // abstentions stay below 0.2 among known candidates.
+            { "fr>en", 1.2 },
+            { "en>fr", 2.4 }
+        };
+
+        private readonly Dictionary<string, LanguageModel> models = new Dictionary<string, LanguageModel>();
+
+        /// <summary>Creates the scorer from one frequency file per language, keyed by language code.</summary>
+        public OfflineScorer(IDictionary<string, string> modelPaths)
+        {
+            if (modelPaths == null) throw new ArgumentNullException("modelPaths");
+            foreach (KeyValuePair<string, string> entry in modelPaths)
+                models[entry.Key] = LanguageModel.Load(entry.Value, entry.Key);
         }
 
-        public CandidateAssessment Assess(string token)
+        /// <summary>True when the word is in the language's model; the language must have been loaded.</summary>
+        public bool IsKnown(string language, string word)
         {
-            if (String.IsNullOrEmpty(token) || token.Length < MinimumLength)
+            LanguageModel model;
+            return models.TryGetValue(language, out model) && model.IsKnown(word);
+        }
+
+        /// <summary>
+        /// Assesses a token for a pair: unknown when it is short, no pair is
+        /// active, it is a known word in the active keymap's language, or its
+        /// conversion is unavailable or not sufficiently better supported.
+        /// </summary>
+        public CandidateAssessment Assess(string token, KeymapPair pair)
+        {
+            if (String.IsNullOrEmpty(token) || token.Length < MinimumLength || pair == null)
                 return Unknown(token);
 
-            Script script = GetScript(token);
-            if (script == Script.Unknown) return Unknown(token);
+            LanguageModel activeModel, pairedModel;
+            if (!models.TryGetValue(pair.ActiveLanguage, out activeModel)
+                || !models.TryGetValue(pair.PairedLanguage, out pairedModel))
+                return Unknown(token);
 
-            bool toRussian = script == Script.Latin;
-            string converted = toRussian ? LayoutConverter.EnglishToRussianText(token) : LayoutConverter.RussianToEnglishText(token);
-            if (converted == token || GetScript(converted) == Script.Unknown) return Unknown(token);
+            // Never convert a token that is a known word as typed, even if
+            // its conversion is a known word in the paired language.
+            if (activeModel.IsKnown(token)) return Unknown(token);
 
-            LanguageModel source = toRussian ? english : russian;
-            LanguageModel destination = toRussian ? russian : english;
-            double originalScore = source.Score(token);
-            double convertedScore = destination.Score(converted);
+            string converted;
+            if (!LayoutConverter.TryConvert(token, pair.Active, pair.Paired, out converted)
+                || converted == token)
+                return Unknown(token);
+
+            double originalScore = activeModel.Score(token);
+            double convertedScore = pairedModel.Score(converted);
             double margin = convertedScore - originalScore;
 
-            // Never convert a token that is well-supported as typed, even if the
-            // mapped form is slightly more frequent in the other language.
-            if (destination.IsKnown(converted) && margin >= MinimumMargin)
+            double minimumMargin;
+            if (!MinimumMargins.TryGetValue(pair.DirectionName(), out minimumMargin))
+                return Unknown(token, margin);
+            if (pairedModel.IsKnown(converted) && margin >= minimumMargin)
             {
-                double confidence = 1.0 / (1.0 + Math.Exp(-4.0 * (margin - MinimumMargin)));
-                return new CandidateAssessment(toRussian ? CorrectionDirection.EnglishToRussian : CorrectionDirection.RussianToEnglish,
-                    converted, margin, confidence);
+                double confidence = 1.0 / (1.0 + Math.Exp(-4.0 * (margin - minimumMargin)));
+                return new CandidateAssessment(pair.DirectionName(), converted, margin, confidence);
             }
             return Unknown(token, margin);
         }
@@ -75,23 +114,8 @@ namespace LangSwitch
 
         private static CandidateAssessment Unknown(string token, double margin)
         {
-            return new CandidateAssessment(CorrectionDirection.None, token ?? String.Empty, margin, 0.0);
+            return new CandidateAssessment("", token ?? String.Empty, margin, 0.0);
         }
-
-        private static Script GetScript(string value)
-        {
-            bool latin = false, cyrillic = false;
-            foreach (char c in value)
-            {
-                if (c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z') latin = true;
-                else if (c >= '\u0400' && c <= '\u04FF') cyrillic = true;
-                else return Script.Unknown;
-            }
-            if (latin == cyrillic || (!latin && !cyrillic)) return Script.Unknown;
-            return latin ? Script.Latin : Script.Cyrillic;
-        }
-
-        private enum Script { Unknown, Latin, Cyrillic }
 
         private sealed class LanguageModel
         {
@@ -109,7 +133,7 @@ namespace LangSwitch
                 totalWords = wordTotal; vocabularySize = wordCounts.Count; alphabetSize = alphabetCount;
             }
 
-            public static LanguageModel Load(string path, Script expectedScript)
+            public static LanguageModel Load(string path, string language)
             {
                 if (!File.Exists(path)) throw new FileNotFoundException("Bundled language data is missing.", path);
                 Dictionary<string, long> wordCounts = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -129,7 +153,7 @@ namespace LangSwitch
                         string word = line.Substring(0, split).Trim().ToLowerInvariant();
                         long frequency;
                         if (word.Length == 0 || !Int64.TryParse(line.Substring(split + 1).Trim(), NumberStyles.Integer,
-                            CultureInfo.InvariantCulture, out frequency) || frequency <= 0 || GetScript(word) != expectedScript)
+                            CultureInfo.InvariantCulture, out frequency) || frequency <= 0 || !AllModelLetters(word, language))
                             continue;
                         if (wordCounts.Count >= MaximumModelWords) break;
                         wordCounts[word] = frequency;
@@ -149,6 +173,34 @@ namespace LangSwitch
                 }
                 if (wordCounts.Count < 1000) throw new InvalidDataException("Language frequency file contains too few usable entries: " + path);
                 return new LanguageModel(wordCounts, tables, totals, wordTotal, alphabet.Count + 2);
+            }
+
+            // Per-language letter set (task 3.1): ASCII letters for English,
+            // Cyrillic for Russian, Latin letters with accents, oe, and ae for
+            // French. Words with any other character are dropped.
+            private static bool AllModelLetters(string word, string language)
+            {
+                if (language == "ru")
+                {
+                    for (int i = 0; i < word.Length; i++)
+                    {
+                        char c = word[i];
+                        if (c < '\u0400' || c > '\u04FF') return false;
+                    }
+                    return true;
+                }
+                if (language == "fr")
+                {
+                    for (int i = 0; i < word.Length; i++)
+                        if (!Keymap.IsLetter(word[i])) return false;
+                    return true;
+                }
+                for (int i = 0; i < word.Length; i++)
+                {
+                    char c = word[i];
+                    if (!(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z')) return false;
+                }
+                return true;
             }
 
             public bool IsKnown(string word) { return words.ContainsKey(word.ToLowerInvariant()); }

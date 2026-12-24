@@ -1,0 +1,18 @@
+ghbdtn	привет	clear Russian-layout mistake
+cgfcb;j	спасибо	clear mistake with punctuation key
+hf;jnf	работа	clear Russian-layout mistake
+dhtvw	время	clear Russian-layout mistake
+ujhjl	город	clear Russian-layout mistake
+xtkjdtr	человек	clear Russian-layout mistake
+ghj;ktvf	проблема	clear Russian-layout mistake
+kexiba	лучший	clear Russian-layout mistake
+bonjour	-	word valid as typed
+maison	-	word valid as typed
+image	-	shared English/French word
+radio	-	shared English/French word
+paris	-	name valid as typed
+salut	-	word valid as typed
+mot	-	short token
+printf	-	code-like token
+étape	-	accented-letter digit, valid as typed
+célèbre	-	accented-letter digits, valid as typed

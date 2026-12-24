@@ -1,0 +1,17 @@
+zqtch	watch	clear French-layout mistake
+zorld	world	clear French-layout mistake
+auiet	quiet	clear French-layout mistake
+zhite	white	clear French-layout mistake
+s,ile	smile	clear French-layout mistake
+stqrt	start	clear French-layout mistake
+maison	-	word valid as typed
+monsieur	-	word valid as typed
+salut	-	word valid as typed
+hello	-	shared word, identical positions
+trust	-	shared word, identical positions
+eiffel	-	name valid as typed
+oui	-	short token
+printf	-	code-like token, identical positions
+getvql	-	code-like token
+étape	-	accented-letter digit, valid as typed
+père	-	accented-letter digit, short

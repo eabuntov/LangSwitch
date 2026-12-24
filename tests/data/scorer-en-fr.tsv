@@ -1,0 +1,20 @@
+qlors	alors	clear English-layout mistake
+qussi	aussi	clear English-layout mistake
+2cole	école	accented-letter digit
+qpr7s	après	accented-letter digit
+d2tqil	détail	accented-letter digit
+2crire	écrire	accented-letter digit
+h[otel	hôtel	dead key composed
+[etre	être	dead key composed
+hello	-	word valid as typed
+world	-	word valid as typed
+language	-	word valid as typed
+table	-	shared English/French word
+minute	-	shared English/French word
+radio	-	shared English/French word
+smith	-	name valid as typed
+paris	-	name valid as typed
+the	-	short token
+snake_case	-	code-like token
+ab2cd	-	code-like token with a French pair
+12345	-	digits without letters on the key

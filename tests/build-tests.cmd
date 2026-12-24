@@ -7,14 +7,22 @@ if not exist "%CSC%" (
   exit /b 1
 )
 if not exist tests\bin mkdir tests\bin
-"%CSC%" /nologo /target:exe /out:tests\bin\LayoutConverterTests.exe /reference:System.dll src\LangSwitch\LayoutConverter.cs tests\LayoutConverterTests.cs
+"%CSC%" /nologo /target:exe /out:tests\bin\LayoutConverterTests.exe /reference:System.dll src\LangSwitch\Keymaps.cs src\LangSwitch\LayoutConverter.cs tests\LayoutConverterTests.cs
 if errorlevel 1 exit /b %ERRORLEVEL%
-"%CSC%" /nologo /target:exe /out:tests\bin\OfflineScorerTests.exe /reference:System.dll src\LangSwitch\LayoutConverter.cs src\LangSwitch\OfflineScorer.cs tests\OfflineScorerTests.cs
+"%CSC%" /nologo /target:exe /out:tests\bin\KeymapTableTests.exe /reference:System.dll src\LangSwitch\Keymaps.cs src\LangSwitch\LayoutConverter.cs tests\KeymapTableTests.cs
 if errorlevel 1 exit /b %ERRORLEVEL%
-"%CSC%" /nologo /target:winexe /out:tests\bin\ControlledTextHost.exe /reference:System.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll tests\ControlledTextHost.cs src\LangSwitch\AppSettings.cs src\LangSwitch\LayoutConverter.cs src\LangSwitch\OfflineScorer.cs src\LangSwitch\WindowsInputAdapter.cs
+"%CSC%" /nologo /target:exe /out:tests\bin\KeymapPairsTests.exe /reference:System.dll src\LangSwitch\Keymaps.cs src\LangSwitch\KeymapPairs.cs tests\KeymapPairsTests.cs
+if errorlevel 1 exit /b %ERRORLEVEL%
+"%CSC%" /nologo /target:exe /out:tests\bin\AppSettingsTests.exe /reference:System.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll src\LangSwitch\AppSettings.cs tests\AppSettingsTests.cs
+if errorlevel 1 exit /b %ERRORLEVEL%
+"%CSC%" /nologo /target:exe /out:tests\bin\OfflineScorerTests.exe /reference:System.dll src\LangSwitch\Keymaps.cs src\LangSwitch\KeymapPairs.cs src\LangSwitch\LayoutConverter.cs src\LangSwitch\OfflineScorer.cs tests\OfflineScorerTests.cs
+if errorlevel 1 exit /b %ERRORLEVEL%
+"%CSC%" /nologo /target:winexe /out:tests\bin\ControlledTextHost.exe /reference:System.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll tests\ControlledTextHost.cs src\LangSwitch\AppSettings.cs src\LangSwitch\Keymaps.cs src\LangSwitch\KeymapPairs.cs src\LangSwitch\LayoutConverter.cs src\LangSwitch\OfflineScorer.cs src\LangSwitch\WindowsInputAdapter.cs
 if errorlevel 1 exit /b %ERRORLEVEL%
 if not exist tests\bin\data\en mkdir tests\bin\data\en
 if not exist tests\bin\data\ru mkdir tests\bin\data\ru
+if not exist tests\bin\data\fr mkdir tests\bin\data\fr
 copy /y data\en\en_50k.txt tests\bin\data\en\en_50k.txt >nul
 copy /y data\ru\ru_50k.txt tests\bin\data\ru\ru_50k.txt >nul
+copy /y data\fr\fr_50k.txt tests\bin\data\fr\fr_50k.txt >nul
 exit /b 0
