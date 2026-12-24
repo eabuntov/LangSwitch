@@ -77,6 +77,9 @@ namespace LangSwitch
             if (item.Target == null || !WindowsTargetPolicy.IsSameActiveTarget(item.Target))
             {
                 Report("target validation failed");
+                // The hook swallowed this delimiter, so deliver it even
+                // though the captured target no longer validates.
+                if (item.Kind == HookEventKind.Boundary) WindowsTextInjection.ReemitSpace();
                 Clear();
                 return;
             }
@@ -124,28 +127,35 @@ namespace LangSwitch
 
         private void ProcessBoundary(HookEvent item)
         {
+            // Every path below delivers the space the hook withheld, exactly
+            // once: after the replacement when correcting, on its own when
+            // not. This keeps the caret at the token end and avoids a race
+            // with the target control inserting the delimiter.
             if (discardUntilBoundary)
             {
                 discardUntilBoundary = false;
                 token.Clear();
+                WindowsTextInjection.ReemitSpace();
+                Report("space passed through");
                 return;
             }
             if (token.Length == 0)
             {
+                WindowsTextInjection.ReemitSpace();
+                Report("space passed through");
                 return;
             }
             string original = token.ToString();
             CandidateAssessment assessment = scorer.Assess(original);
             Report("boundary; token length " + original.Length + "; candidate " + assessment.Direction);
-            // Space is allowed through to the target control. The worker may
-            // run after it is inserted, so replace only the token before it.
-            if (assessment.Direction != CorrectionDirection.None && WindowsTextInjection.ReplaceToken(item.Target, original, assessment.Candidate, true, false))
+            if (assessment.Direction != CorrectionDirection.None && WindowsTextInjection.ReplaceToken(item.Target, original, assessment.Candidate, false, true))
             {
                 undo = new UndoRecord { Target = item.Target, Original = original, Replaced = assessment.Candidate, HasSpace = true };
                 Report("replacement sent");
             }
             else
             {
+                WindowsTextInjection.ReemitSpace();
                 Report("space passed through");
                 undo = null;
             }
@@ -184,7 +194,9 @@ namespace LangSwitch
             Report("undo replacing " + undo.Replaced.Length + " characters with " + undo.Original.Length);
             bool restored = undo.FromSelection
                 ? WindowsTextInjection.ReplaceKnownRange(current, undo.SelectionStart, undo.SelectionStart + undo.Replaced.Length, undo.Original)
-                : WindowsTextInjection.ReplaceToken(current, undo.Replaced, undo.Original, undo.HasSpace, false);
+                // With HasSpace the correction replaced the token plus the
+                // held delimiter, so undo restores both in one batch.
+                : WindowsTextInjection.ReplaceToken(current, undo.Replaced, undo.Original, undo.HasSpace, undo.HasSpace);
             if (restored)
             {
                 token.Clear();
@@ -369,7 +381,8 @@ namespace LangSwitch
                 if (queue.TryAdd(item))
                 {
                     Report("boundary queued");
-                    return CallNextHookEx(hookHandle, code, wParam, lParam);
+                    Interlocked.Exchange(ref boundaryKeyUpPending, 1);
+                    return new IntPtr(1);
                 }
                 Reset();
                 return CallNextHookEx(hookHandle, code, wParam, lParam);
@@ -420,6 +433,9 @@ namespace LangSwitch
                 }
                 if (item.Kind == HookEventKind.Boundary && !enabled)
                 {
+                    // The hook already swallowed this delimiter; deliver it
+                    // even though correction is paused.
+                    WindowsTextInjection.ReemitSpace();
                     continue;
                 }
                 if (!enabled && item.Kind != HookEventKind.Undo) continue;
@@ -678,12 +694,20 @@ namespace LangSwitch
             return sent == inputs.Count;
         }
 
-        public static bool SendSpace(TargetIdentity target)
+        // A withheld delimiter is a re-emission of the user's own keystroke,
+        // not a replacement, so it goes to whatever is focused now without
+        // target validation. Replacements still require a validated target.
+        public static bool ReemitSpace()
         {
-            if (!WindowsTargetPolicy.IsSameActiveTarget(target)) return false;
             List<Input> inputs = new List<Input>();
             AddKey(inputs, VkSpace);
             return SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf(typeof(Input))) == inputs.Count;
+        }
+
+        public static bool SendSpace(TargetIdentity target)
+        {
+            if (!WindowsTargetPolicy.IsSameActiveTarget(target)) return false;
+            return ReemitSpace();
         }
 
         private static void AddKey(List<Input> inputs, ushort virtualKey)

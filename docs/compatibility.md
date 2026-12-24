@@ -30,6 +30,10 @@ The manual command converts the tracked current token or a selected run of
 letters up to 64 characters, provided the selection ends within the first 256
 characters of a supported edit control. Other selections fail closed.
 
+## Delimiter timing
+
+The space key that ends a token is withheld from the target until the correction decision is made, then delivered exactly once: after a replacement, or on its own when the token is not corrected. This holds on every abandonment path - an uncertain or uncorrectable token, an empty token, pausing, or a focus change - so the withheld space is never lost. The space is re-emitted as a plain keystroke to whatever is focused at that moment; unlike text replacement, it does not require a validated edit target. In elevated applications, UIPI blocks injection from this non-elevated process, so such a re-emitted space may be lost; automatic correction was already unavailable there.
+
 ## Privacy
 
 Scoring and conversion run locally using the bundled English and Russian data.
