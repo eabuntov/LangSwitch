@@ -128,25 +128,25 @@ namespace LangSwitch
             {
                 discardUntilBoundary = false;
                 token.Clear();
-                WindowsTextInjection.SendSpace(item.Target);
                 return;
             }
             if (token.Length == 0)
             {
-                WindowsTextInjection.SendSpace(item.Target);
                 return;
             }
             string original = token.ToString();
             CandidateAssessment assessment = scorer.Assess(original);
             Report("boundary; token length " + original.Length + "; candidate " + assessment.Direction);
-            if (assessment.Direction != CorrectionDirection.None && WindowsTextInjection.ReplaceToken(item.Target, original, assessment.Candidate, false, true))
+            // Space is allowed through to the target control. The worker may
+            // run after it is inserted, so replace only the token before it.
+            if (assessment.Direction != CorrectionDirection.None && WindowsTextInjection.ReplaceToken(item.Target, original, assessment.Candidate, true, false))
             {
                 undo = new UndoRecord { Target = item.Target, Original = original, Replaced = assessment.Candidate, HasSpace = true };
                 Report("replacement sent");
             }
             else
             {
-                Report(WindowsTextInjection.SendSpace(item.Target) ? "space sent" : "space injection failed");
+                Report("space passed through");
                 undo = null;
             }
             token.Clear();
@@ -368,9 +368,8 @@ namespace LangSwitch
                 item.Kind = HookEventKind.Boundary;
                 if (queue.TryAdd(item))
                 {
-                    Interlocked.Exchange(ref boundaryKeyUpPending, 1);
                     Report("boundary queued");
-                    return new IntPtr(1);
+                    return CallNextHookEx(hookHandle, code, wParam, lParam);
                 }
                 Reset();
                 return CallNextHookEx(hookHandle, code, wParam, lParam);
@@ -421,7 +420,6 @@ namespace LangSwitch
                 }
                 if (item.Kind == HookEventKind.Boundary && !enabled)
                 {
-                    WindowsTextInjection.SendSpace(item.Target);
                     continue;
                 }
                 if (!enabled && item.Kind != HookEventKind.Undo) continue;

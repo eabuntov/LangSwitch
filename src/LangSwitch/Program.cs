@@ -41,7 +41,7 @@ namespace LangSwitch
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Exit", null, delegate { ExitThread(); });
             tray = new NotifyIcon();
-            tray.Icon = SystemIcons.Application;
+            tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
             tray.Text = "LangSwitch — enabled";
             tray.ContextMenuStrip = menu;
             tray.Visible = true;
