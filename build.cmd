@@ -12,9 +12,15 @@ if errorlevel 1 exit /b %ERRORLEVEL%
 if not exist dist\LangSwitch-Offline-2026.12.3\data\en mkdir dist\LangSwitch-Offline-2026.12.3\data\en
 if not exist dist\LangSwitch-Offline-2026.12.3\data\ru mkdir dist\LangSwitch-Offline-2026.12.3\data\ru
 if not exist dist\LangSwitch-Offline-2026.12.3\data\fr mkdir dist\LangSwitch-Offline-2026.12.3\data\fr
+if not exist dist\LangSwitch-Offline-2026.12.3\data\de mkdir dist\LangSwitch-Offline-2026.12.3\data\de
+if not exist dist\LangSwitch-Offline-2026.12.3\data\es mkdir dist\LangSwitch-Offline-2026.12.3\data\es
+if not exist dist\LangSwitch-Offline-2026.12.3\data\it mkdir dist\LangSwitch-Offline-2026.12.3\data\it
 copy /y data\en\en_50k.txt dist\LangSwitch-Offline-2026.12.3\data\en\en_50k.txt >nul
 copy /y data\ru\ru_50k.txt dist\LangSwitch-Offline-2026.12.3\data\ru\ru_50k.txt >nul
 copy /y data\fr\fr_50k.txt dist\LangSwitch-Offline-2026.12.3\data\fr\fr_50k.txt >nul
+copy /y data\de\de_50k.txt dist\LangSwitch-Offline-2026.12.3\data\de\de_50k.txt >nul
+copy /y data\es\es_50k.txt dist\LangSwitch-Offline-2026.12.3\data\es\es_50k.txt >nul
+copy /y data\it\it_50k.txt dist\LangSwitch-Offline-2026.12.3\data\it\it_50k.txt >nul
 copy /y data\NOTICE.md dist\LangSwitch-Offline-2026.12.3\NOTICE.md >nul
 copy /y README.md dist\LangSwitch-Offline-2026.12.3\README.md >nul
 copy /y LICENSE dist\LangSwitch-Offline-2026.12.3\LICENSE >nul

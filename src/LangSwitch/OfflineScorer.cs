@@ -51,7 +51,22 @@ namespace LangSwitch
             // French/English: corrections 1.4-7.1 (quiet is the weakest),
             // abstentions stay below 0.2 among known candidates.
             { "fr>en", 1.2 },
-            { "en>fr", 2.4 }
+            { "en>fr", 2.4 },
+            // German/English: corrections 2.8-4.1 (bizarre is the weakest),
+            // abstentions stay at or below 0 among known candidates.
+            { "de>en", 1.5 },
+            // English/German: corrections 3.4-6.2 ([berall is the weakest),
+            // abstentions reach 1.8 among known candidates (ab'cd).
+            { "en>de", 2.4 },
+            // English/Spanish: corrections 4.5-5.8, abstentions stay at 0.
+            // The reverse direction has no entry: Spanish letters share the US
+            // scans, so es>en never yields a differing English candidate.
+            { "en>es", 3.0 },
+            // English/Italian: corrections 2.4-4.6 (universit is the
+            // weakest), abstentions stay at or below 0 among known
+            // candidates. The reverse direction has no entry for the same
+            // reason as es>en: Italian letters share the US scans.
+            { "en>it", 1.5 }
         };
 
         private readonly Dictionary<string, LanguageModel> models = new Dictionary<string, LanguageModel>();
@@ -177,7 +192,8 @@ namespace LangSwitch
 
             // Per-language letter set (task 3.1): ASCII letters for English,
             // Cyrillic for Russian, Latin letters with accents, oe, and ae for
-            // French. Words with any other character are dropped.
+            // French, German, Spanish, and Italian use the Latin letter set;
+            // words with punctuation or digits are dropped.
             private static bool AllModelLetters(string word, string language)
             {
                 if (language == "ru")
@@ -189,7 +205,7 @@ namespace LangSwitch
                     }
                     return true;
                 }
-                if (language == "fr")
+                if (language == "fr" || language == "de" || language == "es" || language == "it")
                 {
                     for (int i = 0; i < word.Length; i++)
                         if (!Keymap.IsLetter(word[i])) return false;

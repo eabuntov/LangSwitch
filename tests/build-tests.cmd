@@ -22,7 +22,13 @@ if errorlevel 1 exit /b %ERRORLEVEL%
 if not exist tests\bin\data\en mkdir tests\bin\data\en
 if not exist tests\bin\data\ru mkdir tests\bin\data\ru
 if not exist tests\bin\data\fr mkdir tests\bin\data\fr
+if not exist tests\bin\data\de mkdir tests\bin\data\de
+if not exist tests\bin\data\es mkdir tests\bin\data\es
+if not exist tests\bin\data\it mkdir tests\bin\data\it
 copy /y data\en\en_50k.txt tests\bin\data\en\en_50k.txt >nul
 copy /y data\ru\ru_50k.txt tests\bin\data\ru\ru_50k.txt >nul
 copy /y data\fr\fr_50k.txt tests\bin\data\fr\fr_50k.txt >nul
+copy /y data\de\de_50k.txt tests\bin\data\de\de_50k.txt >nul
+copy /y data\es\es_50k.txt tests\bin\data\es\es_50k.txt >nul
+copy /y data\it\it_50k.txt tests\bin\data\it\it_50k.txt >nul
 exit /b 0

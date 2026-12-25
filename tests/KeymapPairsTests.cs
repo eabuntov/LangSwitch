@@ -43,7 +43,9 @@ internal static class KeymapPairsTests
         True(KeymapPairs.DetectPrimaryLanguage(CultureInfo.GetCultureInfo("ru-RU")) == "ru", "Russian display language");
         True(KeymapPairs.DetectPrimaryLanguage(CultureInfo.GetCultureInfo("en-US")) == "en", "English display language");
         True(KeymapPairs.DetectPrimaryLanguage(CultureInfo.GetCultureInfo("fr-FR")) == "fr", "French display language");
-        True(KeymapPairs.DetectPrimaryLanguage(CultureInfo.GetCultureInfo("de-DE")) == "en", "unsupported display language uses English");
+        True(KeymapPairs.DetectPrimaryLanguage(CultureInfo.GetCultureInfo("de-DE")) == "de", "German display language");
+        True(KeymapPairs.DetectPrimaryLanguage(CultureInfo.GetCultureInfo("es-ES")) == "es", "Spanish display language");
+        True(KeymapPairs.DetectPrimaryLanguage(CultureInfo.GetCultureInfo("it-IT")) == "it", "Italian display language");
 
         long[] ruAndUs = { 0x409, 0x419 };
         long[] usAndRu = { 0x419, 0x409 };
@@ -60,6 +62,7 @@ internal static class KeymapPairsTests
         // Scenario: Secondary layout is active (French Legacy active with Russian primary).
         long[] russianWithFrench = { 0x419, 0x40C };
         Pair(KeymapPairs.SelectPair("ru", russianWithFrench, 0x40C, 0), 0x40C, 0x419, "French active pairs with Russian");
+        Pair(KeymapPairs.SelectPair("de", new long[] { 0x0407, 0x040A }, 0x040A, 0), 0x040A, 0x0407, "Spanish active pairs with German");
 
         // Scenario: Primary layout is active uses the configured fallback.
         Pair(KeymapPairs.SelectPair("ru", ruAndUs, 0x419, 0x409), 0x419, 0x409, "explicit US fallback");
@@ -78,9 +81,10 @@ internal static class KeymapPairsTests
 
         // Which languages to load (D5).
         Languages(KeymapPairs.LanguagesToLoad("ru", new long[] { 0x409, 0x40C, Keymaps.FrenchStandard.Identity }), "ru,en,fr", "three-model case");
+        Languages(KeymapPairs.LanguagesToLoad("de", new long[] { 0x409, 0x0C0A, 0x0410 }), "de,en,es,it", "German with three secondary locales");
         Languages(KeymapPairs.LanguagesToLoad("ru", new long[] { 0x409 }), "ru,en", "two-model case");
         Languages(KeymapPairs.LanguagesToLoad("ru", new long[] { 0x419 }), "ru", "primary alone");
-        Languages(KeymapPairs.LanguagesToLoad("de", new long[] { 0x409, 0x419 }), "en,ru", "substituted primary loads English");
+        Languages(KeymapPairs.LanguagesToLoad("de", new long[] { 0x409, 0x419 }), "de,en,ru", "German primary loads German and installed secondary models");
 
         // Both French variants installed: the active variant is the one in play.
         long[] allFrench = { 0x409, 0x40C, Keymaps.FrenchStandard.Identity, 0x419 };
@@ -94,6 +98,9 @@ internal static class KeymapPairsTests
         Pair(KeymapPairs.SelectPair("fr", frenchPrimary, 0x409, 0), 0x409, 0x40C, "US active pairs with first installed French");
         True(KeymapPairs.LanguageKeymap("fr", frenchPrimary) == Keymaps.FrenchLegacy, "first installed French is the language keymap");
         True(KeymapPairs.LanguageKeymap("fr", new long[] { 0x409 }) == Keymaps.FrenchLegacy, "uninstalled French falls back to Legacy");
+        True(KeymapPairs.LanguageKeymap("de", new long[] { 0x409 }) == Keymaps.German, "uninstalled German falls back to German");
+        True(KeymapPairs.LanguageKeymap("es", new long[] { 0x409 }) == Keymaps.Spanish, "uninstalled Spanish falls back to Spanish");
+        True(KeymapPairs.LanguageKeymap("it", new long[] { 0x409 }) == Keymaps.Italian, "uninstalled Italian falls back to Italian");
 
         // Secondary keymaps listed for the Settings fallback control.
         Keymap[] secondary = KeymapPairs.SecondaryKeymaps("ru", frenchFirst);

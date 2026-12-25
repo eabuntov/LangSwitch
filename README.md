@@ -11,9 +11,15 @@ window.
 - Russian ЙЦУКЕН (`00000419`, Russian)
 - French AZERTY, Legacy (`0000040C`, French)
 - French AZERTY, Standard (`0001040C`, French)
+- German QWERTZ (`00000407`, German)
+- Spanish QWERTY, Traditional (`0000040A`, Spanish)
+- Spanish QWERTY, Modern (`00000C0A`, Spanish)
+- Italian QWERTY (`00000410`, Italian)
 
-The pair follows the active layout: while a supported secondary layout is
-active, LangSwitch converts between that layout and the display language;
+The pair always contains two languages: the Windows display language and one
+supported secondary layout. The pair follows the active layout: while a
+supported secondary layout is active, LangSwitch converts between that layout
+and the display language;
 while the display language's own layout is active, it uses the fallback layout
 chosen in Settings. Text typed under any other layout is left unchanged. The
 French layouts convert accented letters and dead keys (`h[otel` becomes

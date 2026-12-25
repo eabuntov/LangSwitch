@@ -25,6 +25,9 @@ internal static class OfflineScorerTests
         models["en"] = "data/en/en_50k.txt";
         models["ru"] = "data/ru/ru_50k.txt";
         models["fr"] = "data/fr/fr_50k.txt";
+        models["de"] = "data/de/de_50k.txt";
+        models["es"] = "data/es/es_50k.txt";
+        models["it"] = "data/it/it_50k.txt";
         return new OfflineScorer(models);
     }
 
@@ -37,6 +40,15 @@ internal static class OfflineScorerTests
         bool frenchDrops = !scorer.IsKnown("fr", "l'") && !scorer.IsKnown("fr", "d'");
         Console.WriteLine((frenchAccents && frenchDrops ? "PASS " : "FAIL ") + "French letter set keeps accents, drops apostrophes");
 
+        // The German, Spanish, and Italian models keep accented words through
+        // the shared Latin letter set and drop digit and punctuation fragments.
+        bool latinAccents = scorer.IsKnown("de", "über") && scorer.IsKnown("de", "größe")
+            && scorer.IsKnown("es", "año") && scorer.IsKnown("es", "tamaño")
+            && scorer.IsKnown("it", "città") && scorer.IsKnown("it", "però");
+        bool latinDrops = !scorer.IsKnown("de", "123") && !scorer.IsKnown("es", "l'")
+            && !scorer.IsKnown("it", "un'") && !scorer.IsKnown("es", "¿?");
+        Console.WriteLine((latinAccents && latinDrops ? "PASS " : "FAIL ") + "German/Spanish/Italian letter sets keep accents, drop fragments");
+
         int totalFailures = 0;
 
         // English/Russian labeled cases, routed by script as the two-model
@@ -46,11 +58,21 @@ internal static class OfflineScorerTests
         totalFailures += RunFile(scorer, "tests/data/scorer-ru-fr.tsv", delegate(string token) { return Pair("ru>fr"); }, "ru-fr");
         totalFailures += RunFile(scorer, "tests/data/scorer-fr-en.tsv", delegate(string token) { return Pair("fr>en"); }, "fr-en");
         totalFailures += RunFile(scorer, "tests/data/scorer-en-fr.tsv", delegate(string token) { return Pair("en>fr"); }, "en-fr");
+        totalFailures += RunFile(scorer, "tests/data/scorer-de-en.tsv", delegate(string token) { return Pair("de>en"); }, "de-en");
+        totalFailures += RunFile(scorer, "tests/data/scorer-en-de.tsv", delegate(string token) { return Pair("en>de"); }, "en-de");
+        totalFailures += RunFile(scorer, "tests/data/scorer-es-en.tsv", delegate(string token) { return Pair("es>en"); }, "es-en");
+        totalFailures += RunFile(scorer, "tests/data/scorer-en-es.tsv", delegate(string token) { return Pair("en>es"); }, "en-es");
+        totalFailures += RunFile(scorer, "tests/data/scorer-it-en.tsv", delegate(string token) { return Pair("it>en"); }, "it-en");
+        totalFailures += RunFile(scorer, "tests/data/scorer-en-it.tsv", delegate(string token) { return Pair("en>it"); }, "en-it");
 
         // Standard AZERTY pairs, pinned as fixed vectors because the labeled
         // files use the Legacy keymap.
         totalFailures += Check(scorer, Pair("en>frs"), "qpr3s", "après", "Standard number row");
         totalFailures += Check(scorer, Pair("frs>ru"), "cgfcb,j", "спасибо", "Standard to Russian");
+
+        // A direction with no calibrated margin fails closed even when the
+        // conversion itself is available.
+        totalFailures += Check(scorer, Pair("ru>es"), "руддщ", null, "uncalibrated direction stays unknown");
 
         for (int i = 0; i < 100; i++) scorer.Assess("ghbdtn", Pair("en>ru"));
         long[] samples = new long[1000];
@@ -93,6 +115,13 @@ internal static class OfflineScorerTests
             case "en>frs": return new KeymapPair(Keymaps.Us, Keymaps.FrenchStandard);
             case "frs>en": return new KeymapPair(Keymaps.FrenchStandard, Keymaps.Us);
             case "frs>ru": return new KeymapPair(Keymaps.FrenchStandard, Keymaps.Russian);
+            case "de>en": return new KeymapPair(Keymaps.German, Keymaps.Us);
+            case "en>de": return new KeymapPair(Keymaps.Us, Keymaps.German);
+            case "es>en": return new KeymapPair(Keymaps.SpanishTraditional, Keymaps.Us);
+            case "en>es": return new KeymapPair(Keymaps.Us, Keymaps.SpanishTraditional);
+            case "it>en": return new KeymapPair(Keymaps.Italian, Keymaps.Us);
+            case "en>it": return new KeymapPair(Keymaps.Us, Keymaps.Italian);
+            case "ru>es": return new KeymapPair(Keymaps.Russian, Keymaps.SpanishTraditional);
             default: throw new InvalidOperationException("unknown direction " + direction);
         }
     }
@@ -143,6 +172,15 @@ internal static class OfflineScorerTests
             new Example[] {
                 new Example("h[otel", "hôtel", "dead key composed"),
                 new Example("[etre", "être", "dead key composed") });
+        WriteGenerated("scorer-de-en.tsv", Pair("de>en"), GermanLayoutTargetsForEnglish(), GermanToEnglishAbstains(), new Example[0]);
+        WriteGenerated("scorer-en-de.tsv", Pair("en>de"), EnglishTargetsForGerman(), EnglishToGermanAbstains(), new Example[0]);
+        // The Spanish and Italian letters sit on the same scans as their US
+        // counterparts, so no English word typed on those layouts produces a
+        // different spelling; their files carry abstentions only.
+        WriteGenerated("scorer-es-en.tsv", Pair("es>en"), new CorrectCase[0], SpanishToEnglishAbstains(), new Example[0]);
+        WriteGenerated("scorer-en-es.tsv", Pair("en>es"), EnglishTargetsForSpanish(), EnglishToSpanishAbstains(), new Example[0]);
+        WriteGenerated("scorer-it-en.tsv", Pair("it>en"), new CorrectCase[0], ItalianToEnglishAbstains(), new Example[0]);
+        WriteGenerated("scorer-en-it.tsv", Pair("en>it"), EnglishTargetsForItalian(), EnglishToItalianAbstains(), new Example[0]);
         return 0;
     }
 
@@ -289,6 +327,151 @@ internal static class OfflineScorerTests
             new Example("snake_case", "code-like token"),
             new Example("ab2cd", "code-like token with a French pair"),
             new Example("12345", "digits without letters on the key")
+        };
+    }
+
+    private static CorrectCase[] GermanLayoutTargetsForEnglish()
+    {
+        return new CorrectCase[] {
+            new CorrectCase("crazy", "clear German-layout mistake"),
+            new CorrectCase("worry", "clear German-layout mistake"),
+            new CorrectCase("puzzle", "clear German-layout mistake"),
+            new CorrectCase("citizen", "clear German-layout mistake"),
+            new CorrectCase("amazing", "clear German-layout mistake"),
+            new CorrectCase("bizarre", "clear German-layout mistake")
+        };
+    }
+
+    private static Example[] GermanToEnglishAbstains()
+    {
+        return new Example[] {
+            new Example("haus", "word valid as typed"),
+            new Example("straße", "word valid as typed"),
+            new Example("schöne", "umlaut word valid as typed"),
+            new Example("arm", "shared English/German word"),
+            new Example("band", "shared English/German word"),
+            new Example("berlin", "name valid as typed"),
+            new Example("gut", "short token"),
+            new Example("printf", "code-like token, identical positions"),
+            new Example("12345", "digits")
+        };
+    }
+
+    private static CorrectCase[] EnglishTargetsForGerman()
+    {
+        return new CorrectCase[] {
+            new CorrectCase("größere", "umlaut letters"),
+            new CorrectCase("schöne", "umlaut letter"),
+            new CorrectCase("wählen", "umlaut letter"),
+            new CorrectCase("mädchen", "umlaut letter with punctuation key"),
+            new CorrectCase("hören", "umlaut letter"),
+            new CorrectCase("frühe", "umlaut letter"),
+            new CorrectCase("überall", "umlaut letter"),
+            new CorrectCase("zeiten", "y/z swap")
+        };
+    }
+
+    private static Example[] EnglishToGermanAbstains()
+    {
+        return new Example[] {
+            new Example("hello", "word valid as typed"),
+            new Example("lazy", "word valid as typed"),
+            new Example("grizzly", "word valid as typed"),
+            new Example("smith", "name valid as typed"),
+            new Example("the", "short token"),
+            new Example("snake_case", "code-like token"),
+            new Example("ab'cd", "code-like token with a German pair"),
+            new Example("12345", "digits"),
+            new Example("asdf", "ambiguous short token")
+        };
+    }
+
+    private static Example[] SpanishToEnglishAbstains()
+    {
+        return new Example[] {
+            new Example("hello", "word valid as typed"),
+            new Example("world", "word valid as typed"),
+            new Example("table", "shared English/Spanish word"),
+            new Example("smith", "name valid as typed"),
+            new Example("the", "short token"),
+            new Example("snake_case", "code-like token"),
+            new Example("12345", "digits"),
+            new Example("año", "Spanish word valid as typed"),
+            new Example("español", "Spanish word valid as typed"),
+            new Example("mañana", "Spanish word valid as typed")
+        };
+    }
+
+    private static CorrectCase[] EnglishTargetsForSpanish()
+    {
+        return new CorrectCase[] {
+            new CorrectCase("español", "letter on the apostrophe key"),
+            new CorrectCase("mañana", "letter on the apostrophe key"),
+            new CorrectCase("señora", "letter on the apostrophe key"),
+            new CorrectCase("enseñar", "letter on the apostrophe key"),
+            new CorrectCase("pequeña", "letter on the apostrophe key"),
+            new CorrectCase("niños", "letter on the apostrophe key")
+        };
+    }
+
+    private static Example[] EnglishToSpanishAbstains()
+    {
+        return new Example[] {
+            new Example("hello", "word valid as typed"),
+            new Example("world", "word valid as typed"),
+            new Example("language", "word valid as typed"),
+            new Example("table", "shared English/Spanish word"),
+            new Example("radio", "shared English/Spanish word"),
+            new Example("smith", "name valid as typed"),
+            new Example("paris", "name valid as typed"),
+            new Example("the", "short token"),
+            new Example("snake_case", "code-like token"),
+            new Example("12345", "digits")
+        };
+    }
+
+    private static Example[] ItalianToEnglishAbstains()
+    {
+        return new Example[] {
+            new Example("hello", "word valid as typed"),
+            new Example("world", "word valid as typed"),
+            new Example("trust", "shared English/Italian word"),
+            new Example("smith", "name valid as typed"),
+            new Example("the", "short token"),
+            new Example("printf", "code-like token, identical positions"),
+            new Example("12345", "digits"),
+            new Example("città", "Italian word valid as typed"),
+            new Example("però", "Italian word valid as typed"),
+            new Example("più", "short accented word")
+        };
+    }
+
+    private static CorrectCase[] EnglishTargetsForItalian()
+    {
+        return new CorrectCase[] {
+            new CorrectCase("città", "accented letter on the apostrophe key"),
+            new CorrectCase("università", "accented letter on the apostrophe key"),
+            new CorrectCase("qualità", "accented letter on the apostrophe key"),
+            new CorrectCase("società", "accented letter on the apostrophe key"),
+            new CorrectCase("libertà", "accented letter on the apostrophe key"),
+            new CorrectCase("perché", "accented letter on the bracket key"),
+            new CorrectCase("poiché", "accented letter on the bracket key")
+        };
+    }
+
+    private static Example[] EnglishToItalianAbstains()
+    {
+        return new Example[] {
+            new Example("hello", "word valid as typed"),
+            new Example("world", "word valid as typed"),
+            new Example("final", "shared English/Italian word"),
+            new Example("hotel", "shared English/Italian word"),
+            new Example("smith", "name valid as typed"),
+            new Example("paris", "name valid as typed"),
+            new Example("the", "short token"),
+            new Example("snake_case", "code-like token"),
+            new Example("ab'cd", "code-like token with an Italian pair"),
+            new Example("12345", "digits")
         };
     }
 }

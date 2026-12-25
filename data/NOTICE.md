@@ -1,12 +1,13 @@
 # Language data attribution
 
-The English, Russian, and French frequency lists in this directory are from
-the `en_50k.txt`, `ru_50k.txt`, and `fr_50k.txt` files in FrequencyWords,
-generated from the OpenSubtitles 2018 word-frequency data. The bundled French
-file was verified byte-identical to the upstream `fr_50k.txt` release apart
-from line endings. Upstream identifies its code as MIT licensed and its
-content as Creative Commons Attribution-ShareAlike 4.0 International
-(CC BY-SA 4.0).
+The English, Russian, French, German, Spanish, and Italian frequency lists in
+this directory are from the `en_50k.txt`, `ru_50k.txt`, `fr_50k.txt`,
+`de_50k.txt`, `es_50k.txt`, and `it_50k.txt` files in FrequencyWords,
+generated from the OpenSubtitles 2018 word-frequency data. The bundled French,
+German, Spanish, and Italian files were verified byte-identical to their
+upstream `*_50k.txt` releases apart from line endings. Upstream identifies its
+code as MIT licensed and its content as Creative Commons
+Attribution-ShareAlike 4.0 International (CC BY-SA 4.0).
 
 Source: <https://github.com/hermitdave/FrequencyWords>
 License: <https://creativecommons.org/licenses/by-sa/4.0/>

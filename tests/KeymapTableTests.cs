@@ -34,6 +34,10 @@ internal static class KeymapTableTests
         Verify("KBDRU.DLL", LangSwitch.Keymaps.Russian);
         Verify("KBDFR.DLL", LangSwitch.Keymaps.FrenchLegacy);
         Verify("KBDFRNA.DLL", LangSwitch.Keymaps.FrenchStandard);
+        Verify("KBDGR.DLL", LangSwitch.Keymaps.German);
+        Verify("KBDES.DLL", LangSwitch.Keymaps.SpanishTraditional);
+        Verify("KBDSPA.DLL", LangSwitch.Keymaps.Spanish);
+        Verify("KBDIT.DLL", LangSwitch.Keymaps.Italian);
         Console.WriteLine("Layouts verified: " + verifiedLayouts + ", skipped: " + skippedLayouts + ", entry mismatches: " + failures);
         if (verifiedLayouts == 0) { Console.WriteLine("FAIL no layout file could be verified."); return 1; }
         return failures == 0 ? 0 : 1;
@@ -47,6 +51,10 @@ internal static class KeymapTableTests
         DumpOne("KBDRU.DLL");
         DumpOne("KBDFR.DLL");
         DumpOne("KBDFRNA.DLL");
+        DumpOne("KBDGR.DLL");
+        DumpOne("KBDES.DLL");
+        DumpOne("KBDSPA.DLL");
+        DumpOne("KBDIT.DLL");
         DumpScanTable("KBDUS.DLL");
         return 0;
     }
