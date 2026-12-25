@@ -47,17 +47,14 @@ internal static class KeymapPairsTests
         True(KeymapPairs.DetectPrimaryLanguage(CultureInfo.GetCultureInfo("es-ES")) == "es", "Spanish display language");
         True(KeymapPairs.DetectPrimaryLanguage(CultureInfo.GetCultureInfo("it-IT")) == "it", "Italian display language");
 
-        // Chinese IME gating is keyed from the foreground layout language,
-        // including Simplified and Traditional Chinese locale IDs.
-        True(KeymapPairs.IsChineseLayout(0x0804), "Simplified Chinese layout detected");
-        True(KeymapPairs.IsChineseLayout(0x0404), "Traditional Chinese layout detected");
-        True(KeymapPairs.IsChineseLayout(0xF0010804), "Chinese variant layout detected");
-        True(!KeymapPairs.IsChineseLayout(0x0409), "English layout is not Chinese");
-        True(!KeymapPairs.IsChineseLayout(0x0419), "Russian layout is not Chinese");
-        True(KeymapPairs.ShouldBypassChineseIme(0x0804, InputMethodState.Open), "open Chinese IME bypasses processing");
-        True(KeymapPairs.ShouldBypassChineseIme(0x0804, InputMethodState.Unknown), "unknown Chinese IME state fails closed");
-        True(!KeymapPairs.ShouldBypassChineseIme(0x0804, InputMethodState.Closed), "closed Chinese IME permits normal handling");
-        True(!KeymapPairs.ShouldBypassChineseIme(0x0409, InputMethodState.Open), "non-Chinese IME does not change supported layout handling");
+        // IME gating is language-neutral and fails closed when classification is uncertain.
+        True(KeymapPairs.ShouldBypassIme(true, true, InputMethodState.Open), "open IME bypasses processing");
+        True(KeymapPairs.ShouldBypassIme(true, true, InputMethodState.Unknown), "unknown IME open state fails closed");
+        True(!KeymapPairs.ShouldBypassIme(true, true, InputMethodState.Closed), "closed IME permits ordinary handling");
+        True(!KeymapPairs.ShouldBypassIme(true, false, InputMethodState.Closed), "known non-IME layout permits ordinary handling");
+        True(KeymapPairs.ShouldBypassIme(false, false, InputMethodState.Closed), "unknown layout classification fails closed");
+        True(KeymapPairs.ShouldBypassIme(true, true, InputMethodState.Open), "Japanese IME state uses common policy");
+        True(KeymapPairs.ShouldBypassIme(true, true, InputMethodState.Open), "Korean IME state uses common policy");
 
         long[] ruAndUs = { 0x409, 0x419 };
         long[] usAndRu = { 0x419, 0x409 };
@@ -69,6 +66,8 @@ internal static class KeymapPairsTests
         // Scenario: Unsupported layout is active - no conversion.
         NoPair(KeymapPairs.SelectPair("ru", ruAndUs, 0x809, 0), "UK English layout is unsupported");
         NoPair(KeymapPairs.SelectPair("ru", ruAndUs, 0x407, 0), "German layout is unsupported");
+        NoPair(KeymapPairs.SelectPair("ru", ruAndUs, 0x0411, 0), "Japanese layout is unsupported");
+        NoPair(KeymapPairs.SelectPair("ru", ruAndUs, 0x0412, 0), "Korean layout is unsupported");
         NoPair(KeymapPairs.SelectPair("ru", ruAndUs, Keymaps.FrenchStandard.Identity, 0), "uninstalled French Standard is not paired");
 
         // Scenario: Secondary layout is active (French Legacy active with Russian primary).

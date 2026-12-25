@@ -89,7 +89,7 @@ namespace LangSwitch
                 Clear();
                 return;
             }
-            if (WindowsTargetPolicy.IsChineseImeActive(item.Target))
+            if (pairs.Select(item.Target.Layout) == null || WindowsTargetPolicy.IsImeInput(item.Target))
             {
                 if (item.Kind == HookEventKind.Boundary) WindowsTextInjection.ReemitSpace();
                 Clear();
@@ -275,6 +275,7 @@ namespace LangSwitch
         private volatile bool stopping;
         private int generation;
         private int boundaryKeyUpPending;
+        private TargetIdentity bypassTarget;
         private volatile HashSet<string> excluded;
         private volatile HotkeyDefinition[] hotkeys = new HotkeyDefinition[0];
         private int heldModifiers;
@@ -340,7 +341,7 @@ namespace LangSwitch
             if (!enabled && action != HookEventKind.Undo) return;
             TargetIdentity target;
             if (!WindowsTargetPolicy.TryCapture(excluded, out target)) return;
-            if (WindowsTargetPolicy.IsChineseImeActive(target)) return;
+            if (pairs.Select(target.Layout) == null || WindowsTargetPolicy.IsImeInput(target)) return;
             queue.TryAdd(new HookEvent { Kind = action, Target = target, Generation = Volatile.Read(ref generation) });
         }
 
@@ -397,16 +398,19 @@ namespace LangSwitch
                 return CallNextHookEx(hookHandle, code, wParam, lParam);
             }
 
-            // IME composition consumes the same physical keystrokes that
-            // LangSwitch would otherwise track or withhold (especially Space).
-            // Bypass all hotkeys and correction processing for an active
-            // Chinese IME; an unknown IME state is treated as active.
-            if (WindowsTargetPolicy.IsChineseImeActive(target))
+            // A missing pair means this layout is unsupported. Do not reach
+            // hotkey or delimiter handling in that case. Active IMEs also
+            // bypass every mutating path, even when their language is not Chinese.
+            if (pairs.Select(target.Layout) == null || WindowsTargetPolicy.IsImeInput(target))
             {
-                Interlocked.Exchange(ref boundaryKeyUpPending, 0);
-                Reset();
+                if (bypassTarget == null || !bypassTarget.Equals(target))
+                {
+                    bypassTarget = target;
+                    Reset();
+                }
                 return CallNextHookEx(hookHandle, code, wParam, lParam);
             }
+            bypassTarget = null;
 
             HotkeyDefinition hotkey = MatchHotkey((int)data.VirtualKey, heldModifiers);
             if (hotkey != null)
@@ -470,15 +474,25 @@ namespace LangSwitch
             foreach (HookEvent item in queue.GetConsumingEnumerable())
             {
                 int currentGeneration = Volatile.Read(ref generation);
-                if (item.Generation != seenGeneration || currentGeneration != seenGeneration)
-                {
-                    processor.Clear();
-                    seenGeneration = currentGeneration;
-                }
                 if (item.Kind == HookEventKind.Reset)
                 {
                     processor.Clear();
+                    seenGeneration = currentGeneration;
                     continue;
+                }
+                if (item.Generation != currentGeneration)
+                {
+                    // Do not let queued text from the previous target/layout
+                    // generation repopulate state after a bypass transition.
+                    processor.Clear();
+                    seenGeneration = currentGeneration;
+                    if (item.Kind == HookEventKind.Boundary) WindowsTextInjection.ReemitSpace();
+                    continue;
+                }
+                if (currentGeneration != seenGeneration)
+                {
+                    processor.Clear();
+                    seenGeneration = currentGeneration;
                 }
                 if (item.Kind == HookEventKind.Boundary && !enabled)
                 {
@@ -621,15 +635,19 @@ namespace LangSwitch
                 && expected.Equals(current);
         }
 
-        public static bool IsChineseImeActive(TargetIdentity target)
+        public static bool IsImeInput(TargetIdentity target)
         {
             if (target == null) return true;
-            long layout = KeymapPairs.LayoutIdentity(target.Layout);
-            if (!KeymapPairs.IsChineseLayout(layout)) return false;
-            IntPtr context = ImmGetContext(target.Focus);
-            if (context == IntPtr.Zero) return KeymapPairs.ShouldBypassChineseIme(layout, InputMethodState.Unknown);
-            try { return KeymapPairs.ShouldBypassChineseIme(layout, ImmGetOpenStatus(context) ? InputMethodState.Open : InputMethodState.Closed); }
-            catch { return KeymapPairs.ShouldBypassChineseIme(layout, InputMethodState.Unknown); }
+            bool imeLayout;
+            try { imeLayout = ImmIsIME(target.Layout); }
+            catch { return KeymapPairs.ShouldBypassIme(false, false, InputMethodState.Unknown); }
+            if (!imeLayout) return KeymapPairs.ShouldBypassIme(true, false, InputMethodState.Closed);
+            IntPtr context;
+            try { context = ImmGetContext(target.Focus); }
+            catch { return KeymapPairs.ShouldBypassIme(true, true, InputMethodState.Unknown); }
+            if (context == IntPtr.Zero) return KeymapPairs.ShouldBypassIme(true, true, InputMethodState.Unknown);
+            try { return KeymapPairs.ShouldBypassIme(true, true, ImmGetOpenStatus(context) ? InputMethodState.Open : InputMethodState.Closed); }
+            catch { return KeymapPairs.ShouldBypassIme(true, true, InputMethodState.Unknown); }
             finally { ImmReleaseContext(target.Focus, context); }
         }
 
@@ -674,6 +692,7 @@ namespace LangSwitch
         [DllImport("imm32.dll", SetLastError = true)] private static extern IntPtr ImmGetContext(IntPtr hwnd);
         [DllImport("imm32.dll", SetLastError = true)] private static extern bool ImmGetOpenStatus(IntPtr context);
         [DllImport("imm32.dll", SetLastError = true)] private static extern bool ImmReleaseContext(IntPtr hwnd, IntPtr context);
+        [DllImport("imm32.dll", SetLastError = true)] private static extern bool ImmIsIME(IntPtr layout);
     }
 
     internal static class WindowsTextInjection
