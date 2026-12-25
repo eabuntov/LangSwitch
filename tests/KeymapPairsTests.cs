@@ -47,6 +47,18 @@ internal static class KeymapPairsTests
         True(KeymapPairs.DetectPrimaryLanguage(CultureInfo.GetCultureInfo("es-ES")) == "es", "Spanish display language");
         True(KeymapPairs.DetectPrimaryLanguage(CultureInfo.GetCultureInfo("it-IT")) == "it", "Italian display language");
 
+        // Chinese IME gating is keyed from the foreground layout language,
+        // including Simplified and Traditional Chinese locale IDs.
+        True(KeymapPairs.IsChineseLayout(0x0804), "Simplified Chinese layout detected");
+        True(KeymapPairs.IsChineseLayout(0x0404), "Traditional Chinese layout detected");
+        True(KeymapPairs.IsChineseLayout(0xF0010804), "Chinese variant layout detected");
+        True(!KeymapPairs.IsChineseLayout(0x0409), "English layout is not Chinese");
+        True(!KeymapPairs.IsChineseLayout(0x0419), "Russian layout is not Chinese");
+        True(KeymapPairs.ShouldBypassChineseIme(0x0804, InputMethodState.Open), "open Chinese IME bypasses processing");
+        True(KeymapPairs.ShouldBypassChineseIme(0x0804, InputMethodState.Unknown), "unknown Chinese IME state fails closed");
+        True(!KeymapPairs.ShouldBypassChineseIme(0x0804, InputMethodState.Closed), "closed Chinese IME permits normal handling");
+        True(!KeymapPairs.ShouldBypassChineseIme(0x0409, InputMethodState.Open), "non-Chinese IME does not change supported layout handling");
+
         long[] ruAndUs = { 0x409, 0x419 };
         long[] usAndRu = { 0x419, 0x409 };
 

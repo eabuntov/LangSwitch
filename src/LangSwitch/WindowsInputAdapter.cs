@@ -89,6 +89,12 @@ namespace LangSwitch
                 Clear();
                 return;
             }
+            if (WindowsTargetPolicy.IsChineseImeActive(item.Target))
+            {
+                if (item.Kind == HookEventKind.Boundary) WindowsTextInjection.ReemitSpace();
+                Clear();
+                return;
+            }
             if (target == null || !target.Equals(item.Target))
             {
                 Clear();
@@ -334,6 +340,7 @@ namespace LangSwitch
             if (!enabled && action != HookEventKind.Undo) return;
             TargetIdentity target;
             if (!WindowsTargetPolicy.TryCapture(excluded, out target)) return;
+            if (WindowsTargetPolicy.IsChineseImeActive(target)) return;
             queue.TryAdd(new HookEvent { Kind = action, Target = target, Generation = Volatile.Read(ref generation) });
         }
 
@@ -386,6 +393,17 @@ namespace LangSwitch
             if (!WindowsTargetPolicy.TryCapture(excluded, out target))
             {
                 Report("target not eligible");
+                Reset();
+                return CallNextHookEx(hookHandle, code, wParam, lParam);
+            }
+
+            // IME composition consumes the same physical keystrokes that
+            // LangSwitch would otherwise track or withhold (especially Space).
+            // Bypass all hotkeys and correction processing for an active
+            // Chinese IME; an unknown IME state is treated as active.
+            if (WindowsTargetPolicy.IsChineseImeActive(target))
+            {
+                Interlocked.Exchange(ref boundaryKeyUpPending, 0);
                 Reset();
                 return CallNextHookEx(hookHandle, code, wParam, lParam);
             }
@@ -603,6 +621,18 @@ namespace LangSwitch
                 && expected.Equals(current);
         }
 
+        public static bool IsChineseImeActive(TargetIdentity target)
+        {
+            if (target == null) return true;
+            long layout = KeymapPairs.LayoutIdentity(target.Layout);
+            if (!KeymapPairs.IsChineseLayout(layout)) return false;
+            IntPtr context = ImmGetContext(target.Focus);
+            if (context == IntPtr.Zero) return KeymapPairs.ShouldBypassChineseIme(layout, InputMethodState.Unknown);
+            try { return KeymapPairs.ShouldBypassChineseIme(layout, ImmGetOpenStatus(context) ? InputMethodState.Open : InputMethodState.Closed); }
+            catch { return KeymapPairs.ShouldBypassChineseIme(layout, InputMethodState.Unknown); }
+            finally { ImmReleaseContext(target.Focus, context); }
+        }
+
         private static string GetProcessName(uint processId)
         {
             lock (CacheLock)
@@ -641,6 +671,9 @@ namespace LangSwitch
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int maxCount);
         [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern IntPtr GetKeyboardLayout(uint threadId);
         [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
+        [DllImport("imm32.dll", SetLastError = true)] private static extern IntPtr ImmGetContext(IntPtr hwnd);
+        [DllImport("imm32.dll", SetLastError = true)] private static extern bool ImmGetOpenStatus(IntPtr context);
+        [DllImport("imm32.dll", SetLastError = true)] private static extern bool ImmReleaseContext(IntPtr hwnd, IntPtr context);
     }
 
     internal static class WindowsTextInjection
