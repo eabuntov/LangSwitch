@@ -25,12 +25,14 @@ namespace LangSwitch
         private readonly PairProvider pairs;
         private readonly Timer layoutStatusTimer;
         private readonly string primaryLanguage;
+        private readonly UiText ui;
         private AppSettings settings;
         private bool enabled = true;
 
         public TrayApplicationContext()
         {
             string basePath = AppDomain.CurrentDomain.BaseDirectory;
+            ui = UiText.ForCulture(CultureInfo.CurrentUICulture);
             settings = AppSettings.Load();
             // The primary language follows the Windows display language, and
             // one model is loaded per language of the installed supported
@@ -42,16 +44,15 @@ namespace LangSwitch
             keyboard = new KeyboardMonitor(scorer, pairs, settings.ExcludedProcesses, settings.Hotkeys, null);
             hotkeys = new HotkeyWindow(this);
             if (!hotkeys.SetBindings(settings.Hotkeys))
-                MessageBox.Show("One or more LangSwitch hotkeys could not be registered. Open Settings to choose a different key combination.",
-                    "LangSwitch", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(ui.Get("hotkeys_unavailable"), ui.Get("app_name"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             ContextMenuStrip menu = new ContextMenuStrip();
-            menu.Items.Add("Pause correction", null, delegate { ToggleEnabled(); });
-            menu.Items.Add("Settings...", null, delegate { ShowSettings(); });
+            menu.Items.Add(ui.Get("pause"), null, delegate { ToggleEnabled(); });
+            menu.Items.Add(ui.Get("settings"), null, delegate { ShowSettings(); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Exit", null, delegate { ExitThread(); });
+            menu.Items.Add(ui.Get("exit"), null, delegate { ExitThread(); });
             tray = new NotifyIcon();
             tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
-            tray.Text = "LangSwitch — enabled";
+            tray.Text = ui.Get("app_name") + " — " + ui.Get("enabled");
             tray.ContextMenuStrip = menu;
             tray.Visible = true;
             layoutStatusTimer = new Timer { Interval = 1000 };
@@ -74,25 +75,25 @@ namespace LangSwitch
         private void UpdateMenu()
         {
             if (tray.ContextMenuStrip.Items.Count > 0)
-                tray.ContextMenuStrip.Items[0].Text = enabled ? "Pause correction" : "Resume correction";
-            string state = enabled ? "LangSwitch — enabled" : "LangSwitch — paused";
+                tray.ContextMenuStrip.Items[0].Text = ui.Get(enabled ? "pause" : "resume");
+            string state = ui.Get("app_name") + " — " + ui.Get(enabled ? "enabled" : "paused");
             long activeLayout = KeymapPairs.GetForegroundLayoutIdentity();
             if (activeLayout == 0 || Keymaps.Get(activeLayout) == null)
-                state += " (active layout unsupported)";
+                state += " (" + ui.Get("unsupported_layout") + ")";
             else if (pairs.SecondaryKeymaps().Length == 0)
-                state += " (no second layout)";
+                state += " (" + ui.Get("no_second_layout") + ")";
             tray.Text = state;
         }
 
         private void ShowSettings()
         {
-            using (SettingsForm form = new SettingsForm(settings, pairs))
+            using (SettingsForm form = new SettingsForm(settings, pairs, ui))
             {
                 if (form.ShowDialog() == DialogResult.OK)
                 {
                     if (!hotkeys.SetBindings(form.Bindings))
                     {
-                        MessageBox.Show("A hotkey is already in use. Choose another combination.", "LangSwitch", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        MessageBox.Show(ui.Get("hotkey_in_use"), ui.Get("app_name"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         return;
                     }
                     settings.Hotkeys = form.Bindings;
@@ -187,18 +188,21 @@ namespace LangSwitch
     internal sealed class SettingsForm : Form
     {
         private readonly TextBox[] fields = new TextBox[3];
-        private readonly string[] names = { "Pause or resume", "Convert current token", "Undo last replacement" };
+        private readonly string[] names;
         private readonly TextBox exclusions = new TextBox();
         private readonly ComboBox fallbackList = new ComboBox();
         private readonly PairProvider pairs;
+        private readonly UiText ui;
         private readonly string primaryLanguage;
         private Keys[] parsedBindings;
 
-        public SettingsForm(AppSettings settings, PairProvider pairProvider)
+        public SettingsForm(AppSettings settings, PairProvider pairProvider, UiText text)
         {
             pairs = pairProvider;
+            ui = text;
+            names = new string[] { ui.Get("hotkey_pause"), ui.Get("hotkey_convert"), ui.Get("hotkey_undo") };
             primaryLanguage = pairs.PrimaryLanguage;
-            Text = "LangSwitch settings";
+            Text = ui.Get("settings_title");
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterScreen;
             MaximizeBox = false;
@@ -217,7 +221,7 @@ namespace LangSwitch
                 fields[i] = new TextBox { Text = AppSettings.FormatHotkey(settings.Hotkeys[i]), Dock = DockStyle.Fill };
                 layout.Controls.Add(fields[i], 1, i);
             }
-            layout.Controls.Add(new Label { Text = "Excluded apps (.exe names)", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 3);
+            layout.Controls.Add(new Label { Text = ui.Get("excluded_apps"), AutoSize = true, Anchor = AnchorStyles.Left }, 0, 3);
             exclusions.Text = String.Join(";", settings.ExcludedProcesses);
             exclusions.Dock = DockStyle.Fill;
             layout.Controls.Add(exclusions, 1, 3);
@@ -227,35 +231,35 @@ namespace LangSwitch
             // D10), plus the recognized layouts so an unsupported active
             // layout is visible.
             CultureInfo display = CultureInfo.CurrentUICulture;
-            string languageText = "Windows display language: " + display.DisplayName;
+            string languageText = ui.Get("display_language") + display.DisplayName;
             if (display.TwoLetterISOLanguageName != primaryLanguage)
-                languageText += " (using English — no model for " + display.TwoLetterISOLanguageName + ")";
+                languageText += ui.Get("english_substitution_prefix") + display.TwoLetterISOLanguageName + ui.Get("english_substitution_suffix");
             long[] installed = KeymapPairs.GetInstalledLayoutIdentities();
             System.Collections.Generic.List<string> recognized = new System.Collections.Generic.List<string>();
             for (int i = 0; i < installed.Length; i++)
             {
                 Keymap installedKeymap;
                 if (Keymaps.TryGet(installed[i], out installedKeymap))
-                    recognized.Add(installedKeymap.DisplayName + " (" + installed[i].ToString("X8", CultureInfo.InvariantCulture) + ")");
+                    recognized.Add(ui.LayoutName(installedKeymap) + " (" + installed[i].ToString("X8", CultureInfo.InvariantCulture) + ")");
             }
-            languageText += "\nRecognized layouts: " + (recognized.Count > 0 ? String.Join(", ", recognized.ToArray())
-                : "none — the active layout is not supported");
+            languageText += "\n" + ui.Get("recognized_layouts") + (recognized.Count > 0 ? String.Join(", ", recognized.ToArray())
+                : ui.Get("no_recognized_layouts"));
             long activeLayout = KeymapPairs.GetForegroundLayoutIdentity();
             Keymap activeKeymap = Keymaps.Get(activeLayout);
             languageText += activeKeymap == null
-                ? "\nActive layout: unsupported — correction is unavailable"
-                : "\nActive layout: " + activeKeymap.DisplayName;
+                ? "\n" + ui.Get("active_unsupported")
+                : "\n" + ui.Get("active_layout_prefix") + ui.LayoutName(activeKeymap);
             Label languageLabel = new Label { Text = languageText, AutoSize = true, Anchor = AnchorStyles.Left };
             layout.Controls.Add(languageLabel, 0, 4);
             layout.SetColumnSpan(languageLabel, 2);
 
             // Fallback layout: any installed supported secondary layout; the
             // choice applies without a restart (design D9).
-            layout.Controls.Add(new Label { Text = "Fallback layout (used with the Windows language)", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 5);
+            layout.Controls.Add(new Label { Text = ui.Get("fallback_layout"), AutoSize = true, Anchor = AnchorStyles.Left }, 0, 5);
             Keymap[] secondary = pairs.SecondaryKeymaps();
             if (secondary.Length == 0)
             {
-                fallbackList.Items.Add("No supported second layout installed");
+                fallbackList.Items.Add(ui.Get("no_supported_second_layout"));
                 fallbackList.SelectedIndex = 0;
                 fallbackList.Enabled = false;
             }
@@ -265,7 +269,7 @@ namespace LangSwitch
                 int selected = 0;
                 for (int i = 0; i < secondary.Length; i++)
                 {
-                    fallbackList.Items.Add(secondary[i].DisplayName + " (" + secondary[i].Identity.ToString("X8", CultureInfo.InvariantCulture) + ")");
+                    fallbackList.Items.Add(ui.LayoutName(secondary[i]) + " (" + secondary[i].Identity.ToString("X8", CultureInfo.InvariantCulture) + ")");
                     if (secondary[i].Identity == configured) selected = i;
                 }
                 fallbackList.SelectedIndex = selected;
@@ -275,8 +279,8 @@ namespace LangSwitch
             layout.Controls.Add(fallbackList, 1, 5);
 
             FlowLayoutPanel buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
-            Button save = new Button { Text = "Save" };
-            Button cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
+            Button save = new Button { Text = ui.Get("save") };
+            Button cancel = new Button { Text = ui.Get("cancel"), DialogResult = DialogResult.Cancel };
             save.Click += delegate
             {
                 try
@@ -286,9 +290,9 @@ namespace LangSwitch
                     DialogResult = DialogResult.OK;
                     Close();
                 }
-                catch (Exception error)
+                catch (Exception)
                 {
-                    MessageBox.Show(error.Message, "Invalid settings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(ui.Get("invalid_settings"), ui.Get("app_name"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             };
             buttons.Controls.Add(save);

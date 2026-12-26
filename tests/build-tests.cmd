@@ -15,6 +15,8 @@ if errorlevel 1 exit /b %ERRORLEVEL%
 if errorlevel 1 exit /b %ERRORLEVEL%
 "%CSC%" /nologo /target:exe /out:tests\bin\AppSettingsTests.exe /reference:System.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll src\LangSwitch\AppSettings.cs tests\AppSettingsTests.cs
 if errorlevel 1 exit /b %ERRORLEVEL%
+"%CSC%" /nologo /target:exe /out:tests\bin\UiTextTests.exe /reference:System.dll src\LangSwitch\Keymaps.cs src\LangSwitch\UiText.cs tests\UiTextTests.cs
+if errorlevel 1 exit /b %ERRORLEVEL%
 "%CSC%" /nologo /target:exe /out:tests\bin\OfflineScorerTests.exe /reference:System.dll src\LangSwitch\Keymaps.cs src\LangSwitch\KeymapPairs.cs src\LangSwitch\LayoutConverter.cs src\LangSwitch\OfflineScorer.cs tests\OfflineScorerTests.cs
 if errorlevel 1 exit /b %ERRORLEVEL%
 "%CSC%" /nologo /target:winexe /out:tests\bin\ControlledTextHost.exe /reference:System.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll tests\ControlledTextHost.cs src\LangSwitch\AppSettings.cs src\LangSwitch\Keymaps.cs src\LangSwitch\KeymapPairs.cs src\LangSwitch\LayoutConverter.cs src\LangSwitch\OfflineScorer.cs src\LangSwitch\WindowsInputAdapter.cs
