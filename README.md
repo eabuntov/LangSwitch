@@ -40,3 +40,24 @@ The detector and key-position maps are independent of the Windows input
 adapter. The adapter must fail closed whenever it cannot confirm an eligible
 foreground target and a safe replacement path. See `docs/` for compatibility
 and privacy notes as implementation progresses.
+
+## Windows installer
+
+To build the per-user setup executable, install Inno Setup 6 and make
+`ISCC.exe` available on `PATH` (or install it in the standard Inno Setup 6
+Program Files directory). From the repository root, run:
+
+```bat
+build-installer.cmd
+```
+
+The command first runs `build.cmd` to create the offline payload, then writes
+`dist\LangSwitch-Setup-2026.12.3.exe`. Setup installs LangSwitch for the
+current user under Local AppData, adds a Start Menu shortcut, and registers a
+per-user uninstall entry. It does not require network access or administrator
+elevation. A newer setup updates the application files and keeps existing user
+settings. Uninstall removes the installed files and Start Menu shortcut but
+leaves settings under `%LOCALAPPDATA%\LangSwitch`.
+
+The existing `dist\LangSwitch-Offline-2026.12.3` folder remains available as
+the portable distribution; launch `LangSwitch.exe` directly from that folder.
