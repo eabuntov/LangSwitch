@@ -205,7 +205,7 @@ The application SHALL NOT automatically correct secure/password controls, URLs, 
 
 ### Requirement: Keep processing local and transient
 
-All detection and conversion SHALL run offline. The application SHALL NOT transmit, log, or persist typed content. In-memory text buffers SHALL be limited to the current token and the latest undo payload and SHALL be cleared when the target changes, the user pauses, or the application exits.
+All detection and conversion SHALL run offline. The application SHALL NOT transmit, log, or persist typed content. In-memory text buffers SHALL be limited to the current token and the latest undo payload and SHALL be cleared when the target changes, the user pauses, or the application exits. The text read back from a Word document for verification and the keystrokes held during a Word decision SHALL be equally transient: they SHALL be discarded as soon as that decision is delivered.
 
 #### Scenario: Offline operation
 
@@ -216,6 +216,11 @@ All detection and conversion SHALL run offline. The application SHALL NOT transm
 
 - **WHEN** focus changes, correction is paused, or the application exits
 - **THEN** its buffered token and undo text are cleared
+
+#### Scenario: Clear Word read-back text and held keystrokes
+
+- **WHEN** a Word boundary decision is delivered, whether or not it replaced text
+- **THEN** the text read back from the document and the keystrokes held during the decision are discarded
 
 ### Requirement: Pass through unsupported keyboard layouts
 When the foreground target uses a keyboard layout that has no supported keymap pair, LangSwitch SHALL pass all keyboard input through unchanged, SHALL NOT consume LangSwitch hotkeys, and SHALL clear any pending correction or undo state for that target.

@@ -29,6 +29,8 @@ namespace LangSwitch
 
     internal enum HookEventKind { Character, Backspace, Boundary, Reset, Manual, Undo }
 
+    internal enum TargetKind { Edit, WordCanvas }
+
     internal sealed class TargetIdentity : IEquatable<TargetIdentity>
     {
         public IntPtr Foreground;
@@ -36,11 +38,12 @@ namespace LangSwitch
         public uint ProcessId;
         public IntPtr Layout;
         public string ProcessName;
+        public TargetKind Kind;
 
         public bool Equals(TargetIdentity other)
         {
             return other != null && Foreground == other.Foreground && Focus == other.Focus
-                && ProcessId == other.ProcessId && Layout == other.Layout;
+                && ProcessId == other.ProcessId && Layout == other.Layout && Kind == other.Kind;
         }
         public override bool Equals(object obj) { return Equals(obj as TargetIdentity); }
         public override int GetHashCode() { return Foreground.GetHashCode() ^ Focus.GetHashCode() ^ (int)ProcessId; }
@@ -132,51 +135,57 @@ namespace LangSwitch
                     discardUntilBoundary = true;
                     return;
                 }
+                // First character of a canvas word: warm the read bridge so
+                // the boundary decision does not pay the cold-start cost.
+                if (item.Target.Kind == TargetKind.WordCanvas && token.Length == 0)
+                    CanvasTextBridge.Prewarm(item.Target);
                 token.Append(item.Character);
                 Report("token length " + token.Length);
             }
         }
 
-        private void ProcessBoundary(HookEvent item)
+    private void ProcessBoundary(HookEvent item)
+    {
+        // Every path below delivers the space the hook withheld, exactly
+        // once: after the replacement when correcting, on its own when
+        // not. This keeps the caret at the token end and avoids a race
+        // with the target control inserting the delimiter. On the canvas
+        // ReemitSpace releases the hold, which appends the keystrokes held
+        // during the decision to the same batch.
+        if (discardUntilBoundary)
         {
-            // Every path below delivers the space the hook withheld, exactly
-            // once: after the replacement when correcting, on its own when
-            // not. This keeps the caret at the token end and avoids a race
-            // with the target control inserting the delimiter.
-            if (discardUntilBoundary)
-            {
-                discardUntilBoundary = false;
-                token.Clear();
-                WindowsTextInjection.ReemitSpace();
-                Report("space passed through");
-                return;
-            }
-            if (token.Length == 0)
-            {
-                WindowsTextInjection.ReemitSpace();
-                Report("space passed through");
-                return;
-            }
-            string original = token.ToString();
-            // The pair follows the layout active in the focused window; an
-            // unsupported active layout leaves the text alone (design D4).
-            KeymapPair pair = pairs.Select(item.Target.Layout);
-            CandidateAssessment assessment = scorer.Assess(original, pair);
-            Report("boundary; token length " + original.Length + "; candidate " + assessment.Direction);
-            if (assessment.Direction.Length > 0 && WindowsTextInjection.ReplaceToken(item.Target, original, assessment.Candidate, false, true))
-            {
-                undo = new UndoRecord { Target = item.Target, Original = original, Replaced = assessment.Candidate, HasSpace = true };
-                Report("replacement sent");
-            }
-            else
-            {
-                WindowsTextInjection.ReemitSpace();
-                Report("space passed through");
-                undo = null;
-            }
-            token.Clear();
             discardUntilBoundary = false;
+            token.Clear();
+            WindowsTextInjection.ReemitSpace();
+            Report("space passed through");
+            return;
         }
+        if (token.Length == 0)
+        {
+            WindowsTextInjection.ReemitSpace();
+            Report("space passed through");
+            return;
+        }
+        string original = token.ToString();
+        // The pair follows the layout active in the focused window; an
+        // unsupported active layout leaves the text alone (design D4).
+        KeymapPair pair = pairs.Select(item.Target.Layout);
+        CandidateAssessment assessment = scorer.Assess(original, pair);
+        Report("boundary; token length " + original.Length + "; candidate " + assessment.Direction);
+        if (assessment.Direction.Length > 0 && WindowsTextInjection.ReplaceToken(item.Target, original, assessment.Candidate, false, true))
+        {
+            undo = new UndoRecord { Target = item.Target, Original = original, Replaced = assessment.Candidate, HasSpace = true };
+            Report("replacement sent");
+        }
+        else
+        {
+            WindowsTextInjection.ReemitSpace();
+            Report("space passed through");
+            undo = null;
+        }
+        token.Clear();
+        discardUntilBoundary = false;
+    }
 
         private void ManualConvert(TargetIdentity current)
         {
@@ -221,11 +230,16 @@ namespace LangSwitch
         {
             if (undo == null || !undo.Target.Equals(current) || !WindowsTargetPolicy.IsSameActiveTarget(current)) return;
             Report("undo replacing " + undo.Replaced.Length + " characters with " + undo.Original.Length);
-            bool restored = undo.FromSelection
-                ? WindowsTextInjection.ReplaceKnownRange(current, undo.SelectionStart, undo.SelectionStart + undo.Replaced.Length, undo.Original)
-                // With HasSpace the correction replaced the token plus the
-                // held delimiter, so undo restores both in one batch.
-                : WindowsTextInjection.ReplaceToken(current, undo.Replaced, undo.Original, undo.HasSpace, undo.HasSpace);
+            // The canvas undo re-verifies the trailing replaced text instead
+            // of a stored range, whether the correction was automatic or a
+            // selection conversion.
+            bool restored = undo.Target.Kind == TargetKind.WordCanvas
+                ? WindowsTextInjection.ReplaceToken(current, undo.Replaced, undo.Original, undo.HasSpace, undo.HasSpace)
+                : undo.FromSelection
+                    ? WindowsTextInjection.ReplaceKnownRange(current, undo.SelectionStart, undo.SelectionStart + undo.Replaced.Length, undo.Original)
+                    // With HasSpace the correction replaced the token plus the
+                    // held delimiter, so undo restores both in one batch.
+                    : WindowsTextInjection.ReplaceToken(current, undo.Replaced, undo.Original, undo.HasSpace, undo.HasSpace);
             if (restored)
             {
                 token.Clear();
@@ -269,6 +283,7 @@ namespace LangSwitch
         private readonly LowLevelMouseProc mouseCallback;
         private readonly Action<string> diagnostic;
         private readonly Thread worker;
+        private readonly KeystrokeHold hold;
         private IntPtr hookHandle;
         private IntPtr mouseHookHandle;
         private volatile bool enabled = true;
@@ -279,7 +294,6 @@ namespace LangSwitch
         private volatile HashSet<string> excluded;
         private volatile HotkeyDefinition[] hotkeys = new HotkeyDefinition[0];
         private int heldModifiers;
-        private const long InjectionMarker = 0x4C535749544348;
 
         private sealed class HotkeyDefinition
         {
@@ -295,6 +309,8 @@ namespace LangSwitch
             SetConfiguration(exclusions, bindings);
             callback = HookCallback;
             mouseCallback = MouseHookCallback;
+            hold = new KeystrokeHold(InjectedInput.Send, null);
+            KeystrokeHold.Current = hold;
             worker = new Thread(WorkLoop) { IsBackground = true, Name = "LangSwitch input worker" };
             worker.Start();
             hookHandle = SetWindowsHookEx(WhKeyboardLl, callback, GetModuleHandle(null), 0);
@@ -364,8 +380,22 @@ namespace LangSwitch
             {
                 int message = wParam.ToInt32();
             KbdLlHookStruct data = (KbdLlHookStruct)Marshal.PtrToStructure(lParam, typeof(KbdLlHookStruct));
-            if (data.ExtraInfo.ToUInt64() == unchecked((ulong)InjectionMarker))
+            if (data.ExtraInfo.ToUInt64() == InjectedInput.InjectionMarker)
                 return CallNextHookEx(hookHandle, code, wParam, lParam);
+
+            // While a canvas decision is pending its keystrokes are held for
+            // the release batch. The capture check reads a volatile flag, so
+            // during the release send the hook never queues behind the hold's
+            // lock: SendInput waits for hook callbacks, and a hook blocked on
+            // that lock would deadlock the release itself. The decision's own
+            // chord key-ups are not captured: they pass through so the
+            // modifiers clear before the batch is typed.
+            if (hold.IsHolding)
+            {
+                RawKeyEvent candidate = RawKeyEvent.Capture((ushort)data.VirtualKey, (ushort)data.ScanCode, data.Flags);
+                if (!hold.IsChordKeyUp(candidate) && hold.TryHold(candidate))
+                    return new IntPtr(1);
+            }
 
             if (message == WmKeyUp || message == WmSysKeyUp)
             {
@@ -419,7 +449,19 @@ namespace LangSwitch
                 if (hotkey.Action == HookEventKind.Manual || hotkey.Action == HookEventKind.Undo)
                 {
                     HookEvent action = new HookEvent { Kind = hotkey.Action, Target = target, Generation = Volatile.Read(ref generation) };
+                    // On the canvas the decision is slow: hold the typing that
+                    // follows until the conversion is delivered. The hold
+                    // starts before the event is queued, so the worker can
+                    // never observe the decision before the hold is active.
+                    // The swallowed chord itself is not replayed.
+                    bool holdStarted = false;
+                    if (target.Kind == TargetKind.WordCanvas)
+                    {
+                        hold.Start(RawKeyEvent.Capture((ushort)data.VirtualKey, (ushort)data.ScanCode, data.Flags), false, heldModifiers, (ushort)data.VirtualKey);
+                        holdStarted = true;
+                    }
                     if (queue.TryAdd(action)) return new IntPtr(1);
+                    if (holdStarted) hold.Abort();
                     Reset();
                     return CallNextHookEx(hookHandle, code, wParam, lParam);
                 }
@@ -430,12 +472,24 @@ namespace LangSwitch
             if (data.VirtualKey == VkSpace)
             {
                 item.Kind = HookEventKind.Boundary;
+                // The hold starts before the boundary is queued so the
+                // worker always sees a release that covers the withheld
+                // space; it is aborted if the queue refuses the event. The
+                // swallowed keystroke is kept so an abandoned hold can still
+                // deliver it.
+                bool holdStarted = false;
+                if (target.Kind == TargetKind.WordCanvas)
+                {
+                    hold.Start(RawKeyEvent.Capture(VkSpace, (ushort)data.ScanCode, data.Flags), true, heldModifiers, VkSpace);
+                    holdStarted = true;
+                }
                 if (queue.TryAdd(item))
                 {
-                    Report("boundary queued");
+                    Report("boundary queued vk " + item.VirtualKey + " gen " + item.Generation);
                     Interlocked.Exchange(ref boundaryKeyUpPending, 1);
                     return new IntPtr(1);
                 }
+                if (holdStarted) hold.Abort();
                 Reset();
                 return CallNextHookEx(hookHandle, code, wParam, lParam);
             }
@@ -503,6 +557,9 @@ namespace LangSwitch
                 }
                 if (!enabled && item.Kind != HookEventKind.Undo) continue;
                 processor.Process(item);
+                // Safety net: every decision path releases the hold itself;
+                // release any hold that outlived them so typing continues.
+                hold.ReleaseIfActive();
                 seenGeneration = Volatile.Read(ref generation);
             }
             processor.Clear();
@@ -578,6 +635,10 @@ namespace LangSwitch
             stopping = true;
             if (hookHandle != IntPtr.Zero) UnhookWindowsHookEx(hookHandle);
             if (mouseHookHandle != IntPtr.Zero) UnhookWindowsHookEx(mouseHookHandle);
+            // Flush keystrokes a pending decision still holds; the hook can
+            // capture nothing new once it is unhooked.
+            hold.ReleaseIfActive();
+            if (KeystrokeHold.Current == hold) KeystrokeHold.Current = null;
             queue.CompleteAdding();
             if (Thread.CurrentThread != worker) worker.Join(1000);
             queue.Dispose();
@@ -617,14 +678,21 @@ namespace LangSwitch
             gui.Size = Marshal.SizeOf(typeof(GuiThreadInfo));
             if (!GetGUIThreadInfo(thread, ref gui) || gui.Focus == IntPtr.Zero) return false;
             string controlClass = ClassName(gui.Focus);
-            bool supportedEdit = controlClass == "Edit" || controlClass == "RichEdit20W" || controlClass == "RICHEDIT50W"
-                || controlClass == "RichEditD2DPT" || controlClass.StartsWith("WindowsForms10.EDIT", StringComparison.OrdinalIgnoreCase);
-            if (!supportedEdit) return false;
-            if (SendMessage(gui.Focus, EmGetPasswordChar, IntPtr.Zero, IntPtr.Zero) != IntPtr.Zero) return false;
             string processName = GetProcessName(processId);
             if (String.IsNullOrEmpty(processName) || exclusions.Contains(processName)) return false;
+            bool supportedEdit = controlClass == "Edit" || controlClass == "RichEdit20W" || controlClass == "RICHEDIT50W"
+                || controlClass == "RichEditD2DPT" || controlClass.StartsWith("WindowsForms10.EDIT", StringComparison.OrdinalIgnoreCase);
+            bool wordCanvas = !supportedEdit && CanvasTargets.IsWordCanvas(controlClass, processName);
+            if (!supportedEdit && !wordCanvas) return false;
+            // While Word cannot be read in time the pane is an unsupported
+            // target; the cooldown keeps a slow Word from being retried.
+            if (wordCanvas && CanvasTextBridge.IsSuspended()) return false;
+            // The password probe is edit-control specific and meaningless on
+            // the Word canvas.
+            if (supportedEdit && SendMessage(gui.Focus, EmGetPasswordChar, IntPtr.Zero, IntPtr.Zero) != IntPtr.Zero) return false;
             identity = new TargetIdentity { Foreground = foreground, Focus = gui.Focus, ProcessId = processId,
-                Layout = GetKeyboardLayout(thread), ProcessName = processName };
+                Layout = GetKeyboardLayout(thread), ProcessName = processName,
+                Kind = wordCanvas ? TargetKind.WordCanvas : TargetKind.Edit };
             return identity.Layout != IntPtr.Zero;
         }
 
@@ -698,16 +766,14 @@ namespace LangSwitch
 
     internal static class WindowsTextInjection
     {
-        private const uint InputKeyboard = 1, KeyeventfKeyup = 0x0002, KeyeventfUnicode = 0x0004;
-        private const ushort VkBack = 0x08, VkSpace = 0x20;
-        private const long InjectionMarker = 0x4C535749544348;
         // Temporary injection diagnostics for the test host; null in release use.
         internal static Action<string> Diagnostic;
 
-        public static bool ReplaceToken(TargetIdentity target, string oldText, string newText, bool existingSpaceAfter, bool appendSpace)
-        {
-            if (!WindowsTargetPolicy.IsSameActiveTarget(target)) { Report("inject: target changed"); return false; }
-            int selectionStart, selectionEnd;
+    public static bool ReplaceToken(TargetIdentity target, string oldText, string newText, bool existingSpaceAfter, bool appendSpace)
+    {
+        if (!WindowsTargetPolicy.IsSameActiveTarget(target)) { Report("inject: target changed"); return false; }
+        if (target.Kind == TargetKind.WordCanvas) return ReplaceCanvasToken(target, oldText, newText, existingSpaceAfter, appendSpace);
+        int selectionStart, selectionEnd;
             if (!GetSelection(target.Focus, out selectionStart, out selectionEnd) || selectionStart != selectionEnd) { Report("inject: selection unavailable"); return false; }
             int caret = selectionEnd;
             if (existingSpaceAfter)
@@ -731,11 +797,79 @@ namespace LangSwitch
             return sent;
         }
 
+        // The canvas replacement verifies content instead of trusting
+        // offsets: the trailing characters are read back and only on a match
+        // deleted with Backspace keystrokes and typed over, together with the
+        // withheld delimiter, in one release batch. Word then treats the
+        // corrected word as typed text, AutoCorrect included.
+        private static bool ReplaceCanvasToken(TargetIdentity target, string oldText, string newText, bool existingSpaceAfter, bool appendSpace)
+        {
+            int erase = oldText.Length + (existingSpaceAfter ? 1 : 0);
+            string read = CanvasTextBridge.ReadTrailing(target, erase);
+            bool matched = existingSpaceAfter
+                ? CanvasTargets.TrailingMatchesWithSpace(read, oldText)
+                : CanvasTargets.TrailingMatches(read, oldText);
+            if (!matched) { Report("inject: canvas trailing text does not match"); return false; }
+            List<InjectedInput.Input> inputs = new List<InjectedInput.Input>();
+            InjectedInput.AddBackspaces(inputs, erase);
+            InjectedInput.AddUnicode(inputs, newText);
+            if (appendSpace) InjectedInput.AddKey(inputs, InjectedInput.VkSpace, 0);
+            return ReleaseOrSend(inputs);
+        }
+
+        // A canvas selection is deleted with one Backspace and typed over;
+        // the selection is re-read right before the batch so it must still be
+        // there, unchanged.
+        private static bool ReplaceCanvasSelection(TargetIdentity target, string newText, Action<string> diagnostic)
+        {
+            string read = CanvasTextBridge.ReadSelection(target);
+            if (!CanvasTargets.IsSafeSelectionText(read))
+            {
+                Report("inject: canvas selection unavailable");
+                if (diagnostic != null) diagnostic("canvas selection changed");
+                return false;
+            }
+            List<InjectedInput.Input> inputs = new List<InjectedInput.Input>();
+            InjectedInput.AddBackspaces(inputs, 1);
+            InjectedInput.AddUnicode(inputs, newText);
+            if (!ReleaseOrSend(inputs))
+            {
+                if (diagnostic != null) diagnostic("canvas replacement input failed");
+                return false;
+            }
+            return true;
+        }
+
+        // The hold releases the decision's own input ahead of the keystrokes
+        // it captured; without a pending hold the batch goes out on its own.
+        // AlreadyReleased means a watchdog release ended the decision: the
+        // replacement must not go out, the text moved on without it. The
+        // release waits, bounded, for the swallowed chord's modifiers so the
+        // batch is not typed under them.
+        internal static bool ReleaseOrSend(List<InjectedInput.Input> inputs)
+        {
+            KeystrokeHold hold = KeystrokeHold.Current;
+            if (hold != null && hold.IsActive)
+            {
+                InjectedInput.WaitModifiersReleased(hold.ModifiersHeld, 400);
+                return hold.Release(inputs, false) == HoldReleaseOutcome.Delivered;
+            }
+            return InjectedInput.Send(inputs);
+        }
+
         public static bool TryReadSelection(TargetIdentity target, out string selectedText, out int start, out int end)
         {
             selectedText = null;
             start = end = 0;
-            if (!WindowsTargetPolicy.IsSameActiveTarget(target) || !GetSelection(target.Focus, out start, out end)
+            if (target == null || !WindowsTargetPolicy.IsSameActiveTarget(target)) return false;
+            if (target.Kind == TargetKind.WordCanvas)
+            {
+                string read = CanvasTextBridge.ReadSelection(target);
+                if (!CanvasTargets.IsSafeSelectionText(read)) return false;
+                selectedText = read;
+                return true;
+            }
+            if (!GetSelection(target.Focus, out start, out end)
                 || start >= end || end > 256 || end - start > 64) return false;
             char[] buffer = new char[end + 1];
             try
@@ -751,11 +885,13 @@ namespace LangSwitch
 
         public static bool ReplaceSelection(TargetIdentity target, int start, int end, string newText)
         {
+            if (target != null && target.Kind == TargetKind.WordCanvas) return ReplaceCanvasSelection(target, newText, null);
             return ReplaceSelection(target, start, end, newText, false, null);
         }
 
         public static bool ReplaceSelection(TargetIdentity target, int start, int end, string newText, Action<string> diagnostic)
         {
+            if (target != null && target.Kind == TargetKind.WordCanvas) return ReplaceCanvasSelection(target, newText, diagnostic);
             return ReplaceSelection(target, start, end, newText, false, diagnostic);
         }
 
@@ -771,9 +907,9 @@ namespace LangSwitch
             int verifiedStart, verifiedEnd;
             if (!GetSelection(target.Focus, out verifiedStart, out verifiedEnd)
                 || verifiedStart != start || verifiedEnd != end) return false;
-            List<Input> inputs = new List<Input>();
-            AddUnicode(inputs, newText);
-            return SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf(typeof(Input))) == inputs.Count;
+            List<InjectedInput.Input> inputs = new List<InjectedInput.Input>();
+            InjectedInput.AddUnicode(inputs, newText);
+            return InjectedInput.Send(inputs);
         }
 
         private static bool ReplaceSelection(TargetIdentity target, int start, int end, string newText, bool appendSpace, Action<string> diagnostic)
@@ -786,23 +922,32 @@ namespace LangSwitch
             int selectedStart, selectedEnd;
             if (!GetSelection(target.Focus, out selectedStart, out selectedEnd)
                 || selectedStart != start || selectedEnd != end) { Report("inject: selection could not be set, got " + selectedStart + "-" + selectedEnd); if (diagnostic != null) diagnostic("selection range could not be set"); return false; }
-            List<Input> inputs = new List<Input>();
-            AddUnicode(inputs, newText);
-            if (appendSpace) AddKey(inputs, VkSpace);
-            uint sent = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf(typeof(Input)));
-            if (sent != inputs.Count) Report("inject: sent " + sent + " of " + inputs.Count);
-            if (sent != inputs.Count && diagnostic != null) diagnostic("selected text input injection failed");
-            return sent == inputs.Count;
+            List<InjectedInput.Input> inputs = new List<InjectedInput.Input>();
+            InjectedInput.AddUnicode(inputs, newText);
+            if (appendSpace) InjectedInput.AddKey(inputs, InjectedInput.VkSpace, 0);
+            bool sent = InjectedInput.Send(inputs);
+            if (!sent) Report("inject: replacement input rejected");
+            if (!sent && diagnostic != null) diagnostic("selected text input injection failed");
+            return sent;
         }
 
         // A withheld delimiter is a re-emission of the user's own keystroke,
         // not a replacement, so it goes to whatever is focused now without
-        // target validation. Replacements still require a validated target.
+        // target validation. When a canvas decision is pending, releasing the
+        // hold sends the space ahead of the keystrokes captured after it, in
+        // one batch. AlreadyReleased means a watchdog release already
+        // delivered the space and the held keystrokes: send nothing.
         public static bool ReemitSpace()
         {
-            List<Input> inputs = new List<Input>();
-            AddKey(inputs, VkSpace);
-            return SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf(typeof(Input))) == inputs.Count;
+            List<InjectedInput.Input> inputs = new List<InjectedInput.Input>();
+            InjectedInput.AddKey(inputs, InjectedInput.VkSpace, 0);
+            KeystrokeHold hold = KeystrokeHold.Current;
+            if (hold != null && hold.IsActive)
+            {
+                InjectedInput.WaitModifiersReleased(hold.ModifiersHeld, 400);
+                return hold.Release(inputs, false) != HoldReleaseOutcome.AlreadyReleased;
+            }
+            return InjectedInput.Send(inputs);
         }
 
         public static bool SendSpace(TargetIdentity target)
@@ -811,11 +956,7 @@ namespace LangSwitch
             return ReemitSpace();
         }
 
-        private static void AddKey(List<Input> inputs, ushort virtualKey)
-        {
-            inputs.Add(MakeInput(virtualKey, (char)0, 0));
-            inputs.Add(MakeInput(virtualKey, (char)0, KeyeventfKeyup));
-        }
+        private static void Report(string message) { if (Diagnostic != null) Diagnostic(message); }
 
         private static bool GetSelection(IntPtr hwnd, out int start, out int end)
         {
@@ -830,35 +971,6 @@ namespace LangSwitch
             SendMessage(hwnd, 0x00B1, new IntPtr(start), new IntPtr(end));
         }
 
-        private static void Report(string message) { if (Diagnostic != null) Diagnostic(message); }
-
-        private static void AddUnicode(List<Input> inputs, string value)
-        {
-            foreach (char c in value)
-            {
-                inputs.Add(MakeInput(0, c, KeyeventfUnicode));
-                inputs.Add(MakeInput(0, c, KeyeventfUnicode | KeyeventfKeyup));
-            }
-        }
-        private static Input MakeInput(ushort vk, char unicode, uint flags)
-        {
-            Input input = new Input { Type = InputKeyboard };
-            input.Data.Keyboard = new KeyboardInput { VirtualKey = vk, ScanCode = unicode, Flags = flags,
-                Time = 0, ExtraInfo = new UIntPtr(unchecked((ulong)InjectionMarker)) };
-            return input;
-        }
-
-        [StructLayout(LayoutKind.Sequential)] private struct Input { public uint Type; public InputUnion Data; }
-        // INPUT's native union is sized by MOUSEINPUT (32 bytes on x64), even
-        // when this app sends only keyboard input.
-        [StructLayout(LayoutKind.Explicit, Size = 32)] private struct InputUnion { [FieldOffset(0)] public KeyboardInput Keyboard; }
-        [StructLayout(LayoutKind.Sequential)] private struct KeyboardInput
-        {
-            public ushort VirtualKey, ScanCode;
-            public uint Flags, Time;
-            public UIntPtr ExtraInfo;
-        }
-        [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, Input[] inputs, int size);
         [DllImport("user32.dll", EntryPoint = "SendMessageW", SetLastError = true)] private static extern IntPtr SendMessageGetSelection(IntPtr hwnd, int message, out int wParam, out int lParam);
         [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern IntPtr SendMessageGetText(IntPtr hwnd, int message, IntPtr wParam, [Out] char[] lParam);
         [DllImport("user32.dll", EntryPoint = "SendMessageW", SetLastError = true)] private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);

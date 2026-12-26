@@ -3,7 +3,9 @@
 LangSwitch is a local Windows tray utility for detecting common keyboard-layout
 mistakes. It works in bilingual pairs: the Windows display language paired with
 a supported secondary layout, chosen from the layout active in the focused
-window.
+window. Correction covers standard edit controls and the document pane of
+desktop Microsoft Word; see `docs/compatibility.md` for the Word behavior and
+its fail-closed cases.
 
 ## Supported layouts
 

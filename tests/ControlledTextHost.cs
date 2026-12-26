@@ -56,7 +56,12 @@ internal static class ControlledTextHost
                 if (primaryOverride != null) primary = primaryOverride;
                 PairProvider pairs = new PairProvider(primary, KeymapPairs.GetInstalledLayoutIdentities(), fallback);
                 OfflineScorer scorer = new OfflineScorer(KeymapPairs.ModelPaths(basePath, pairs.LanguagesToLoad()));
-                monitor = new KeyboardMonitor(scorer, pairs, new string[0],
+                // Optional third argument: excluded process names, separated
+                // by semicolons, for exercising the exclusion rules.
+                // Optional third argument: excluded process names, separated
+                // by semicolons, for exercising the exclusion rules.
+                string[] exclusions = args.Length > 2 ? args[2].Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries) : new string[0];
+                monitor = new KeyboardMonitor(scorer, pairs, exclusions,
                     new System.Windows.Forms.Keys[] { System.Windows.Forms.Keys.Control | System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.P,
                         System.Windows.Forms.Keys.Control | System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.F11,
                         System.Windows.Forms.Keys.Control | System.Windows.Forms.Keys.Alt | System.Windows.Forms.Keys.F12 },
