@@ -638,14 +638,16 @@ namespace LangSwitch
         public static bool IsImeInput(TargetIdentity target)
         {
             if (target == null) return true;
-            bool imeLayout;
-            try { imeLayout = ImmIsIME(target.Layout); }
-            catch { return KeymapPairs.ShouldBypassIme(false, false, InputMethodState.Unknown); }
-            if (!imeLayout) return KeymapPairs.ShouldBypassIme(true, false, InputMethodState.Closed);
+            // ImmIsIME is not used here: on modern Windows it reports TRUE
+            // for every loaded layout, including plain US and Russian. The
+            // caller has already established that the active layout has a
+            // supported keyboard pair, so an open IMM context is the positive
+            // signal that an input method is handling the target. No context
+            // means that supported keyboard layout is ordinary direct input.
             IntPtr context;
             try { context = ImmGetContext(target.Focus); }
-            catch { return KeymapPairs.ShouldBypassIme(true, true, InputMethodState.Unknown); }
-            if (context == IntPtr.Zero) return KeymapPairs.ShouldBypassIme(true, true, InputMethodState.Unknown);
+            catch { return KeymapPairs.ShouldBypassIme(false, false, InputMethodState.Unknown); }
+            if (context == IntPtr.Zero) return false;
             try { return KeymapPairs.ShouldBypassIme(true, true, ImmGetOpenStatus(context) ? InputMethodState.Open : InputMethodState.Closed); }
             catch { return KeymapPairs.ShouldBypassIme(true, true, InputMethodState.Unknown); }
             finally { ImmReleaseContext(target.Focus, context); }
@@ -692,7 +694,6 @@ namespace LangSwitch
         [DllImport("imm32.dll", SetLastError = true)] private static extern IntPtr ImmGetContext(IntPtr hwnd);
         [DllImport("imm32.dll", SetLastError = true)] private static extern bool ImmGetOpenStatus(IntPtr context);
         [DllImport("imm32.dll", SetLastError = true)] private static extern bool ImmReleaseContext(IntPtr hwnd, IntPtr context);
-        [DllImport("imm32.dll", SetLastError = true)] private static extern bool ImmIsIME(IntPtr layout);
     }
 
     internal static class WindowsTextInjection
